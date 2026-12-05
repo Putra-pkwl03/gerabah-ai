@@ -2,13 +2,15 @@
 
 import type { FormEvent } from "react";
 import Link from "next/link";
-import { useState } from "react";
-import { ArrowRight, ExternalLink, Sparkles } from "lucide-react";
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, ExternalLink, ImagePlus, Sparkles, X } from "lucide-react";
+import { showError, showSuccess } from "@/lib/alerts";
 import PotteryViewer from "@/components/pottery-viewer";
 import StorefrontHeader from "@/components/storefront-header";
 import StorefrontFooter from "@/components/storefront-footer";
 
-type ShapeType = "vas" | "kendi" | "mangkuk" | "pot";
+type ShapeType = "vas" | "kendi" | "mangkuk" | "pot" | "piring";
 type DesignParameters = {
   shape_type?: ShapeType;
   height_cm?: number;
@@ -32,7 +34,7 @@ type DesignParameters = {
   profile_points?: { height_ratio: number; radius_ratio: number }[];
   craft_notes?: string;
 };
-type DesignOverrides = Pick<DesignParameters, "shape_type" | "height_cm" | "diameter_cm" | "color_hex">;
+type DesignOverrides = Pick<DesignParameters, "shape_type" | "height_cm" | "diameter_cm" | "color_hex" | "profile_points">;
 type SavedDesign = {
   design_code: string;
   title: string;
@@ -43,14 +45,14 @@ type GenerateResponse = {
   message?: string;
 };
 
-function viewerShape(shape?: ShapeType): "vase" | "kendi" | "bowl" {
+function viewerShape(shape?: ShapeType): "vase" | "kendi" | "bowl" | "plate" {
   if (shape === "kendi" || shape === "pot") return "kendi";
   if (shape === "mangkuk") return "bowl";
+  if (shape === "piring") return "plate";
   return "vase";
 }
 
 export default function CustomDesignPage() {
-  const [provider, setProvider] = useState("gemini");
   const [prompt, setPrompt] = useState("");
   const [shape, setShape] = useState<ShapeType>("vas");
   const [height, setHeight] = useState(42);
@@ -59,7 +61,23 @@ export default function CustomDesignPage() {
   const [overrides, setOverrides] = useState<DesignOverrides>({});
   const [design, setDesign] = useState<SavedDesign | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [referenceImage, setReferenceImage] = useState<File | null>(null);
+  const [referencePreview, setReferencePreview] = useState<string | null>(null);
+  const [referenceError, setReferenceError] = useState("");
+  const referenceInput = useRef<HTMLInputElement>(null);
+  const referencePreviewUrl = useRef<string | null>(null);
+
+  useEffect(() => () => {
+    if (referencePreviewUrl.current) URL.revokeObjectURL(referencePreviewUrl.current);
+  }, []);
+
+  function updateReferenceImage(file: File | null) {
+    if (referencePreviewUrl.current) URL.revokeObjectURL(referencePreviewUrl.current);
+    const previewUrl = file ? URL.createObjectURL(file) : null;
+    referencePreviewUrl.current = previewUrl;
+    setReferenceImage(file);
+    setReferencePreview(previewUrl);
+  }
 
   const previewParameters: DesignParameters = {
     ...(design?.params_json ?? {}),
@@ -73,18 +91,19 @@ export default function CustomDesignPage() {
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
-    setError("");
 
     try {
+      const body = new FormData();
+      body.append("prompt_text", prompt);
+      if (design) body.append("base_design_code", design.design_code);
+      Object.entries(overrides).forEach(([key, value]) => {
+        if (typeof value === "string" || typeof value === "number") body.append(key, String(value));
+      });
+      if (referenceImage) body.append("reference_image", referenceImage);
+
       const response = await fetch("/api/public/designs/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          provider,
-          prompt_text: prompt,
-          ...(design ? { base_design_code: design.design_code } : {}),
-          ...overrides,
-        }),
+        body,
       });
       const result: GenerateResponse = await response.json();
       if (!response.ok) throw new Error(result.message ?? "Desain belum bisa dibuat.");
@@ -98,8 +117,9 @@ export default function CustomDesignPage() {
       setColor(nextDesign.params_json.color_hex ?? "#ad563f");
       setOverrides({});
       setPrompt("");
+      void showSuccess("Desain berhasil dibuat", `Rancangan ${nextDesign.design_code} siap dipratinjau.`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Desain belum bisa dibuat.");
+      void showError(reason, "Desain belum bisa dibuat.");
     } finally {
       setLoading(false);
     }
@@ -108,20 +128,59 @@ export default function CustomDesignPage() {
   return <main className="storefront custom-page">
     <StorefrontHeader isHome={false} />
     <section className="custom-editor">
-      <div className="custom-editor-copy"><p className="eyebrow">Studio desain terbuka</p><h1>Bayangkan bentuknya.<br /><em>Kami putarkan.</em></h1><p>Tulis desain awal, lalu lanjutkan dengan instruksi perubahan. AI akan memakai rancangan terakhir sebagai konteks dan menjaga detail yang tidak kamu minta untuk diubah.</p>
+      <div className="custom-editor-copy"><p className="eyebrow"><span className="eyebrow-dot" /> Studio desain terbuka</p><h1>Bayangkan bentuknya.<br /><em>Kami putarkan.</em></h1><p>Tulis desain awal, lalu lanjutkan dengan instruksi perubahan. AI akan memakai rancangan terakhir sebagai konteks dan menjaga detail yang tidak kamu minta untuk diubah.</p>
         <form className="custom-form" onSubmit={generate}>
+          <div className="reference-image-field">
+            <label htmlFor="custom-reference-image">Gambar referensi <span>Opsional</span></label>
+            <label className="reference-image-picker" htmlFor="custom-reference-image">
+              <ImagePlus size={19} aria-hidden="true" />
+              <span><strong>Pilih gambar bentuk atau motif</strong><small>JPG, PNG, atau WebP · maksimal 5 MB</small></span>
+              <input
+                ref={referenceInput}
+                id="custom-reference-image"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (!file) return;
+                  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+                    setReferenceError("Gunakan gambar JPG, PNG, atau WebP.");
+                    event.currentTarget.value = "";
+                    return;
+                  }
+                  if (file.size > 5 * 1024 * 1024) {
+                    setReferenceError("Ukuran gambar maksimal 5 MB.");
+                    event.currentTarget.value = "";
+                    return;
+                  }
+                  setReferenceError("");
+                  updateReferenceImage(file);
+                }}
+              />
+            </label>
+            {referencePreview && referenceImage && <div className="reference-image-preview">
+              <Image src={referencePreview} alt="Pratinjau gambar referensi gerabah" width={72} height={72} unoptimized />
+              <span><strong>{referenceImage.name}</strong><small>{(referenceImage.size / (1024 * 1024)).toFixed(2)} MB · akan dianalisis AI</small></span>
+              <button type="button" aria-label="Hapus gambar referensi" onClick={() => {
+                if (referenceInput.current) referenceInput.current.value = "";
+                setReferenceError("");
+                updateReferenceImage(null);
+              }}><X size={16} aria-hidden="true" /></button>
+            </div>}
+            {referenceError && <p className="reference-image-error" role="alert">{referenceError}</p>}
+            <small className="reference-image-privacy">Gambar dikirim ke Gemini untuk dianalisis dan tidak disimpan di server aplikasi.</small>
+          </div>
           <label htmlFor="custom-prompt">{design ? "Apa yang ingin diubah dari desain ini?" : "Ceritakan desain yang kamu bayangkan"}</label>
           <textarea id="custom-prompt" required minLength={8} maxLength={1200} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={design ? "Contoh: ubah bentuk menjadi mangkuk lebar dan ganti warna menjadi hijau, pertahankan motifnya..." : "Contoh: vas tinggi warna tanah merah, badan membulat, leher kecil dengan garis melingkar..."} />
-          <div className="form-field"><label htmlFor="custom-provider">Mesin desain AI</label><select id="custom-provider" value={provider} onChange={(event) => setProvider(event.target.value)}><option value="groq">Groq · Qwen 3.8 27B</option><option value="gemini">Gemini · Flash Lite</option></select></div>
+          <p className="custom-model-note"><Sparkles size={15} aria-hidden="true" /><span>{referenceImage ? "Gambar diproses oleh Gemini. Jika layanan gambar sedang terkendala, coba lagi atau kirim prompt tanpa gambar." : "Desain diproses otomatis, dengan layanan cadangan jika layanan utama sedang terkendala."}</span></p>
           <div className="form-split">
-            <div className="form-field"><label htmlFor="custom-shape">Bentuk dasar</label><select id="custom-shape" value={shape} onChange={(event) => { const value = event.target.value as ShapeType; setShape(value); setOverrides((current) => ({ ...current, shape_type: value })); }}><option value="vas">Vas</option><option value="kendi">Kendi</option><option value="mangkuk">Mangkuk</option><option value="pot">Pot tanaman</option></select></div>
+            <div className="form-field"><label htmlFor="custom-shape">Bentuk dasar</label><select id="custom-shape" value={shape} onChange={(event) => { const value = event.target.value as ShapeType; const nextHeight = value === "piring" ? 6 : shape === "piring" ? 42 : height; const nextDiameter = value === "piring" ? 30 : shape === "piring" ? 22 : diameter; setShape(value); setHeight(nextHeight); setDiameter(nextDiameter); setOverrides((current) => ({ ...current, shape_type: value, height_cm: nextHeight, diameter_cm: nextDiameter, profile_points: undefined })); }}><option value="vas">Vas</option><option value="kendi">Kendi</option><option value="mangkuk">Mangkuk</option><option value="pot">Pot tanaman</option><option value="piring">Piring saji</option></select></div>
             <div className="form-field"><label htmlFor="custom-color">Warna tanah</label><div className="color-control"><input id="custom-color" type="color" value={color} onChange={(event) => { setColor(event.target.value); setOverrides((current) => ({ ...current, color_hex: event.target.value })); }} /><span>{color.toUpperCase()}</span></div></div>
           </div>
           <div className="dimension-controls">
             <label htmlFor="custom-height">Tinggi <strong>{height} cm</strong></label><input id="custom-height" type="range" min="5" max="200" step="1" value={height} onChange={(event) => { const value = Number(event.target.value); setHeight(value); setOverrides((current) => ({ ...current, height_cm: value })); }} />
             <label htmlFor="custom-diameter">Diameter <strong>{diameter} cm</strong></label><input id="custom-diameter" type="range" min="4" max="150" step="1" value={diameter} onChange={(event) => { const value = Number(event.target.value); setDiameter(value); setOverrides((current) => ({ ...current, diameter_cm: value })); }} />
           </div>
-          {error && <p className="login-error" role="alert">{error}</p>}
           <button className="button button-dark" type="submit" disabled={loading}><Sparkles size={15} /> {loading ? "AI sedang membentuk..." : design ? "Kirim revisi ke AI" : "Generate desain 3D"} <ArrowRight size={15} /></button>
         </form>
       </div>

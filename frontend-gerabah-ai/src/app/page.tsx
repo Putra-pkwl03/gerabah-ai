@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, PackageCheck, Pause, Play } from "lucide-react";
+import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, PackageCheck, Pause, Play, X } from "lucide-react";
 import StorefrontHeader from "@/components/storefront-header";
 import StorefrontFooter from "@/components/storefront-footer";
 
@@ -51,9 +51,11 @@ const quickChats = [
 ] as const;
 
 const heroSlides = [
-  { src: "/hero/bengkel-koleksi.png", title: "Koleksi gerabah", alt: "Deretan gerabah hasil karya bengkel Pak Darno" },
-  { src: "/hero/bengkel-display.png", title: "Ruang bengkel", alt: "Ruang bengkel dengan gerabah yang sedang dipamerkan" },
-  { src: "/hero/bengkel-karya.png", title: "Karya Pak Darno", alt: "Karya gerabah yang ditata di area produksi" },
+  { type: "image", src: "/hero/bengkel-koleksi.jpeg", title: "Koleksi gerabah", alt: "Deretan gerabah hasil karya bengkel Pak Darno" },
+  { type: "video", src: "/hero/video-1.mp4", title: "Video bengkel 1" },
+  { type: "image", src: "/hero/bengkel-display.jpg", title: "Ruang bengkel", alt: "Ruang bengkel dengan gerabah yang sedang dipamerkan" },
+  { type: "video", src: "/hero/video-2.mp4", title: "Video bengkel 2" },
+  { type: "image", src: "/hero/bengkel-karya.png", title: "Karya Pak Darno", alt: "Karya gerabah yang ditata di area produksi" },
 ] as const;
 
 function displayPrice(price: CatalogProduct["price"]) {
@@ -67,11 +69,15 @@ export default function Home() {
   const [products, setProducts] = useState(starterProducts);
   const [activeHeroSlide, setActiveHeroSlide] = useState(0);
   const [isHeroPlaying, setIsHeroPlaying] = useState(true);
+  const [heroVideoError, setHeroVideoError] = useState<string | null>(null);
   const [isCatalogPlaying, setIsCatalogPlaying] = useState(true);
+  const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [whatsappNumber, setWhatsappNumber] = useState(process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "");
   const [shippingPolicy, setShippingPolicy] = useState("Tanpa garansi pecah selama pengiriman.");
   const [catalogUnavailable, setCatalogUnavailable] = useState(false);
+  const productDetailDialogRef = useRef<HTMLDialogElement>(null);
+  const heroVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
 
   function changeHeroSlide(direction: -1 | 1) {
     setActiveHeroSlide((current) => (current + direction + heroSlides.length) % heroSlides.length);
@@ -87,6 +93,14 @@ export default function Home() {
       [String(product.id)]: Math.max(1, Math.min(200, (current[String(product.id)] ?? 1) + delta)),
     }));
   }
+
+  useEffect(() => {
+    const dialog = productDetailDialogRef.current;
+    if (!dialog) return;
+
+    if (selectedProduct && !dialog.open) dialog.showModal();
+    else if (!selectedProduct && dialog.open) dialog.close();
+  }, [selectedProduct]);
 
   const scrollCatalog = useCallback((direction: -1 | 1) => {
     const grid = productGridRef.current;
@@ -114,13 +128,29 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!isHeroPlaying) return;
-    const timer = window.setInterval(() => {
-      setActiveHeroSlide((current) => (current + 1) % heroSlides.length);
-    }, 5000);
+    if (!isHeroPlaying || heroSlides[activeHeroSlide].type === "video") return;
+    const timer = window.setTimeout(() => changeHeroSlide(1), 5000);
 
-    return () => window.clearInterval(timer);
-  }, [isHeroPlaying]);
+    return () => window.clearTimeout(timer);
+  }, [activeHeroSlide, isHeroPlaying]);
+
+  useEffect(() => {
+    heroSlides.forEach((slide, index) => {
+      if (slide.type !== "video") return;
+      const video = heroVideoRefs.current[slide.src];
+      if (!video) return;
+      if (index !== activeHeroSlide || !isHeroPlaying) {
+        video.pause();
+        return;
+      }
+
+      if (video.ended || video.currentTime >= video.duration) video.currentTime = 0;
+      video.play().catch((error: unknown) => {
+        console.error(`Unable to play hero video: ${slide.src}`, error);
+        setHeroVideoError(slide.src);
+      });
+    });
+  }, [activeHeroSlide, isHeroPlaying]);
 
   useEffect(() => {
     if (!isCatalogPlaying || products.length < 2) return;
@@ -152,31 +182,51 @@ export default function Home() {
           <h1>Bentuk yang<br />tinggal <em>lebih lama.</em></h1>
           <p className="hero-description">Gerabah dibuat satu per satu di Kasongan. Ada tekstur yang tak pernah benar-benar sama, dan justru itu yang membuatnya terasa dekat.</p>
           <div className="hero-actions"><a className="button button-dark" href="#koleksi">Jelajahi koleksi <ArrowRight size={16} /></a><Link className="text-link" href="/cerita">Kenali bengkel <ArrowUpRight size={16} /></Link></div>
-          <div className="hero-note"><span>{String(activeHeroSlide + 1).padStart(2, "0")} / {String(heroSlides.length).padStart(2, "0")}</span><span>Suasana bengkel Pak Darno</span></div>
+          <div className="hero-note"><span>{String(activeHeroSlide + 1).padStart(2, "0")} / {String(heroSlides.length).padStart(2, "0")}</span><span>{heroSlides[activeHeroSlide].title}</span></div>
         </div>
         <div className="hero-art">
-          <div className="hero-photo-frame" role="region" aria-label="Foto bengkel Gerabah Darno" aria-roledescription="carousel">
+          <div className="hero-photo-frame" role="region" aria-label="Tayangan bengkel Gerabah Darno" aria-roledescription="carousel">
             {heroSlides.map((slide, index) => (
               <div className={`hero-slide${index === activeHeroSlide ? " is-active" : ""}`} key={slide.src} aria-hidden={index !== activeHeroSlide}>
-                <Image className="hero-photo" src={slide.src} alt={slide.alt} fill priority={index === 0} sizes="(max-width: 760px) 100vw, 48vw" />
+                {slide.type === "image" ? (
+                  <Image className="hero-photo" src={slide.src} alt={slide.alt} fill priority={index === 0} sizes="(max-width: 760px) 100vw, 48vw" />
+                ) : (
+                  <>
+                    <video
+                      ref={(video) => { heroVideoRefs.current[slide.src] = video; }}
+                      className="hero-video"
+                      src={slide.src}
+                      aria-label={slide.title}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      onEnded={() => {
+                        setHeroVideoError(null);
+                        if (index === activeHeroSlide && isHeroPlaying) changeHeroSlide(1);
+                      }}
+                      onError={() => setHeroVideoError(slide.src)}
+                    />
+                    {heroVideoError === slide.src && <span className="hero-video-error" role="status">Video tidak dapat diputar</span>}
+                  </>
+                )}
               </div>
             ))}
             <div className="hero-carousel-controls">
-              <button type="button" aria-label="Foto sebelumnya" onClick={() => changeHeroSlide(-1)}><ChevronLeft size={16} /></button>
-              <div className="hero-carousel-dots" aria-label="Pilih foto">
+              <button type="button" aria-label="Slide sebelumnya" onClick={() => changeHeroSlide(-1)}><ChevronLeft size={16} /></button>
+              <div className="hero-carousel-dots" aria-label="Pilih slide">
                 {heroSlides.map((slide, index) => (
                   <button
                     type="button"
                     key={slide.src}
                     className={index === activeHeroSlide ? "is-active" : ""}
-                    aria-label={`Tampilkan foto ${index + 1}: ${slide.title}`}
+                    aria-label={`Tampilkan slide ${index + 1}: ${slide.title}`}
                     aria-current={index === activeHeroSlide ? "true" : undefined}
                     onClick={() => setActiveHeroSlide(index)}
                   />
                 ))}
               </div>
-              <button type="button" aria-label="Foto berikutnya" onClick={() => changeHeroSlide(1)}><ChevronRight size={16} /></button>
-              <button type="button" aria-label={isHeroPlaying ? "Jeda perpindahan foto" : "Putar perpindahan foto"} onClick={() => setIsHeroPlaying((playing) => !playing)}>
+              <button type="button" aria-label="Slide berikutnya" onClick={() => changeHeroSlide(1)}><ChevronRight size={16} /></button>
+              <button type="button" aria-label={isHeroPlaying ? "Jeda tayangan" : "Putar tayangan"} onClick={() => setIsHeroPlaying((playing) => !playing)}>
                 {isHeroPlaying ? <Pause size={14} /> : <Play size={14} />}
               </button>
             </div>
@@ -240,35 +290,73 @@ export default function Home() {
         {catalogUnavailable && <p className="catalog-fallback-note" role="status">Menampilkan foto katalog yang tersedia. Konfirmasi harga dan ketersediaan kepada bengkel melalui WhatsApp.</p>}
         <div className="product-grid" ref={productGridRef} role="region" aria-label="Koleksi produk" tabIndex={0}>
           {products.map((product, index) => {
-            const quantity = quantityOf(product);
             return (
             <article className="product-item" key={product.id}>
-              <a className="product-visual" href={whatsappLink(product.name, whatsappNumber, product, quantity)} aria-label={`Tanya ${product.name} melalui WhatsApp`}>
+              <button className="product-visual" type="button" onClick={() => setSelectedProduct(product)} aria-label={`Lihat detail ${product.name}`}>
                 {product.image_url ? (
                   <Image className="product-photo" src={product.image_url} alt={product.name} fill sizes="(max-width: 760px) 100vw, 32vw" />
                 ) : (
                   <span className="product-photo-placeholder">Foto produk belum tersedia</span>
                 )}
                 <span className="product-number">{String(index + 1).padStart(2, "0")}</span>
-                <span className="product-view-label">Lihat karya <ArrowUpRight size={14} /></span>
-              </a>
+                <span className="product-view-label">Lihat detail <ArrowUpRight size={14} /></span>
+              </button>
               <div className="product-meta"><div><p>{product.category}</p><h3>{product.name}</h3></div><span className="product-price">{displayPrice(product.price)}</span></div>
-              <div className="product-quantity">
-                <span>Jumlah</span>
-                <div className="quantity-control">
-                  <button type="button" onClick={() => changeQuantity(product, -1)} disabled={quantity <= 1} aria-label={`Kurangi jumlah ${product.name}`}>−</button>
-                  <strong aria-live="polite">{quantity}</strong>
-                  <button type="button" onClick={() => changeQuantity(product, 1)} aria-label={`Tambah jumlah ${product.name}`}>+</button>
-                </div>
-                <small>{quantity > 1 ? `${quantity} unit · bot membagi jadwal tim` : "1 unit"}</small>
-              </div>
-              <a className="product-order" href={whatsappLink(product.name, whatsappNumber, product, quantity)}>Pesan via WhatsApp <ArrowUpRight size={14} /></a>
-              <span className="product-index">0{index + 1}</span>
             </article>
             );
           })}
         </div>
       </section>
+
+      <dialog
+        className="product-detail-dialog"
+        ref={productDetailDialogRef}
+        aria-labelledby="product-detail-title"
+        onClose={() => setSelectedProduct(null)}
+        onCancel={(event) => {
+          event.preventDefault();
+          event.currentTarget.close();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.currentTarget.close();
+          }
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        {selectedProduct && (
+          <div className="product-detail-layout">
+            <div className="product-detail-visual">
+              {selectedProduct.image_url ? (
+                <Image className="product-detail-image" src={selectedProduct.image_url} alt={selectedProduct.name} fill sizes="(max-width: 760px) 100vw, 40vw" />
+              ) : (
+                <span className="product-detail-placeholder">Foto produk belum tersedia</span>
+              )}
+            </div>
+            <div className="product-detail-copy">
+              <button className="product-detail-close" type="button" aria-label="Tutup detail produk" onClick={() => productDetailDialogRef.current?.close()}><X size={18} /></button>
+              <p className="product-detail-category">{selectedProduct.category}</p>
+              <h2 id="product-detail-title">{selectedProduct.name}</h2>
+              <p className="product-detail-price">{displayPrice(selectedProduct.price)}</p>
+              <div className="product-quantity product-detail-quantity">
+                <span>Jumlah</span>
+                <div className="quantity-control">
+                  <button type="button" onClick={() => changeQuantity(selectedProduct, -1)} disabled={quantityOf(selectedProduct) <= 1} aria-label={`Kurangi jumlah ${selectedProduct.name}`}>−</button>
+                  <strong aria-live="polite">{quantityOf(selectedProduct)}</strong>
+                  <button type="button" onClick={() => changeQuantity(selectedProduct, 1)} aria-label={`Tambah jumlah ${selectedProduct.name}`}>+</button>
+                </div>
+                <small>{quantityOf(selectedProduct) > 1 ? `${quantityOf(selectedProduct)} unit · bot membagi jadwal tim` : "1 unit"}</small>
+              </div>
+              <a className="button button-dark product-detail-order" href={whatsappLink(selectedProduct.name, whatsappNumber, selectedProduct, quantityOf(selectedProduct))}>
+                Pesan via WhatsApp <ArrowUpRight size={16} />
+              </a>
+            </div>
+          </div>
+        )}
+      </dialog>
 
       <section className="custom-band" id="pesan">
         <div className="custom-orbit" aria-hidden="true"><span /><span /><span /></div>
