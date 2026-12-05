@@ -125,7 +125,7 @@ class WhatsAppFlowsTest extends TestCase
     {
         $this->send(self::CUSTOMER_NUMBER, 'Saya mau pesan desain GD-ZZZZZZ')->assertOk();
 
-        $this->assertReplyContains('GD-ZZZZZZ tidak ditemukan');
+        $this->assertReplyContains('GD-ZZZZZZ belum kami temukan');
     }
 
     public function test_alur_d_admin_can_check_slots_and_recap(): void
@@ -186,11 +186,343 @@ class WhatsAppFlowsTest extends TestCase
         ]);
     }
 
-    public function test_unknown_customer_message_falls_back_to_the_design_helper(): void
+    public function test_unknown_customer_message_falls_back_to_the_product_list(): void
     {
+        config(['services.groq.api_key' => '', 'services.gemini.api_key' => '']);
+
+        Product::query()->create([
+            'slug' => 'vas-sapa', 'name' => 'Vas Sapa', 'category' => 'Vas bunga',
+            'price' => 175000, 'est_minutes_per_unit' => 70,
+            'description' => 'Vas sapaan.', 'is_active' => true,
+        ]);
+
         $this->send(self::CUSTOMER_NUMBER, 'halo selamat pagi')->assertOk()->assertJson(['status' => 'replied']);
 
-        $this->assertReplyContains('Kirim "menu" untuk melihat semua perintah');
+        $this->assertReplyContains('Vas Sapa', 'Kirim "katalog" untuk daftar lengkap');
+    }
+
+    public function test_asking_about_a_design_code_does_not_create_an_order(): void
+    {
+        config(['services.groq.api_key' => 'test-groq-key', 'services.groq.model' => 'test-model']);
+
+        $design = $this->previewDesign('WA-TANYA1', 90);
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'Desain ini bisa disesuaikan ukurannya.']]],
+            ]),
+        ]);
+
+        $this->send(self::CUSTOMER_NUMBER, 'desain '.$design->design_code.' ini harganya berapa?')->assertOk();
+
+        $this->assertDatabaseCount('orders', 0);
+    }
+
+    public function test_large_order_requires_down_payment_and_starts_as_menunggu_dp(): void
+    {
+        $product = Product::query()->create([
+            'slug' => 'mangkuk-besar', 'name' => 'Mangkuk Besar', 'category' => 'Mangkuk saji',
+            'price' => 150000, 'est_minutes_per_unit' => 50,
+            'description' => 'Mangkuk lebar.', 'is_active' => true,
+        ]);
+
+        $message = "Halo, saya ingin membeli Mangkuk Besar dari Gerabah Darno.\nSlug produk: mangkuk-besar\nJumlah: 1200";
+        $this->send(self::CUSTOMER_NUMBER, $message)->assertOk()->assertJson(['status' => 'replied']);
+
+        $order = Order::query()->where('product_id', $product->id)->firstOrFail();
+
+        $this->assertSame(1200, $order->quantity);
+        $this->assertSame('menunggu_dp', $order->status);
+        $this->assertTrue((bool) $order->requires_dp);
+        $this->assertSame(50, $order->dp_percent);
+        $this->assertSame('180000000.00', (string) $order->total_price);
+        $this->assertSame('90000000.00', (string) $order->dp_amount);
+        $this->assertSame('unpaid', $order->payment_status);
+
+        $this->assertReplyContains('syarat DP', 'Total pesanan: Rp 180.000.000', 'DP minimal 50–60%: Rp 90.000.000', 'menunggu DP');
+    }
+
+    public function test_order_at_or_below_the_dp_threshold_stays_pending(): void
+    {
+        $product = Product::query()->create([
+            'slug' => 'vas-kecil', 'name' => 'Vas Kecil', 'category' => 'Vas bunga',
+            'price' => 100000, 'est_minutes_per_unit' => 40,
+            'description' => 'Vas mungil.', 'is_active' => true,
+        ]);
+
+        $this->send(self::CUSTOMER_NUMBER, "Slug produk: vas-kecil\nJumlah: 1000")->assertOk();
+
+        $order = Order::query()->where('product_id', $product->id)->firstOrFail();
+        $this->assertSame('pending', $order->status);
+        $this->assertFalse((bool) $order->requires_dp);
+        $this->assertSame('unpaid', $order->payment_status);
+    }
+
+    public function test_long_craft_duration_pushes_the_finish_date_out(): void
+    {
+        // 200 unit × 300 menit = 60.000 menit. Dengan 8 perajin × 480 menit = 3.840 menit/hari -> 16 hari.
+        $product = Product::query()->create([
+            'slug' => 'guci-besar', 'name' => 'Guci Besar', 'category' => 'Guci',
+            'price' => 900000, 'est_minutes_per_unit' => 300,
+            'description' => 'Guci tinggi.', 'is_active' => true,
+        ]);
+
+        $this->send(self::CUSTOMER_NUMBER, "Slug produk: guci-besar\nJumlah: 200")->assertOk();
+
+        $order = Order::query()->where('product_id', $product->id)->firstOrFail();
+
+        // Slot kapasitas cukup untuk 200 unit dalam 5 hari, tetapi lama pengerjaan lebih panjang.
+        $this->assertNotNull($order->estimated_finish_date);
+        $this->assertTrue(
+            $order->estimated_finish_date->greaterThan(today()->addDays(5)),
+            "Tanggal selesai harus ikut lama pengerjaan, bukan hanya slot. Dapat: {$order->estimated_finish_date}",
+        );
+    }
+
+    public function test_customer_sends_a_payment_proof_and_the_order_is_flagged_for_review(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-gemini-key',
+            'services.gemini.model' => 'test-model',
+        ]);
+
+        $product = Product::query()->create([
+            'slug' => 'vas-bukti', 'name' => 'Vas Bukti', 'category' => 'Vas bunga',
+            'price' => 200000, 'est_minutes_per_unit' => 60,
+            'description' => 'Vas untuk uji bukti bayar.', 'is_active' => true,
+        ]);
+        $order = Order::query()->create([
+            'order_code' => 'ORD-PROOF1', 'customer_name' => 'Dina',
+            'customer_phone' => self::CUSTOMER_NUMBER,
+            'product_id' => $product->id, 'quantity' => 2,
+            'core_team_units' => 2, 'neighbor_units' => 0,
+            'start_date' => today()->toDateString(),
+            'estimated_finish_date' => today()->addDays(2)->toDateString(),
+            'status' => 'pending', 'warranty_note' => 'Tanpa garansi pecah.',
+        ]);
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://example.test/bukti.jpg' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode([
+                        'is_readable' => true,
+                        'looks_like_transfer_proof' => true,
+                        'amount' => 400000,
+                        'bank' => 'BCA',
+                        'destination' => 'Darno Gerabah',
+                        'transfer_date' => '05-12-2026',
+                        'reference' => null,
+                        'confidence' => 'high',
+                        'notes' => 'Nominal dan tujuan terbaca jelas.',
+                    ])]]],
+                ]],
+            ]),
+        ]);
+
+        $this->postJson('/api/webhook/whatsapp?key=test-webhook-secret', [
+            'sender' => self::CUSTOMER_NUMBER,
+            'message' => 'Ini bukti transfernya ya Pak',
+            'url' => 'https://example.test/bukti.jpg',
+            'inboxid' => 12345,
+        ])->assertOk()->assertJson(['status' => 'replied']);
+
+        $order->refresh();
+        $this->assertSame('awaiting_verification', $order->payment_status);
+        $this->assertSame('https://example.test/bukti.jpg', $order->payment_proof_url);
+        $this->assertStringContainsString('Nominal Rp 400.000', (string) $order->payment_note);
+
+        $this->assertReplyContains('bukti transfernya sudah kami terima', 'menunggu verifikasi Pak Darno');
+    }
+
+    public function test_unclear_payment_proof_asks_the_customer_to_resend(): void
+    {
+        config(['services.gemini.api_key' => 'test-gemini-key', 'services.gemini.model' => 'test-model']);
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://example.test/blur.jpg' => Http::response('bytes', 200, ['Content-Type' => 'image/jpeg']),
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode([
+                        'is_readable' => false,
+                        'looks_like_transfer_proof' => true,
+                        'confidence' => 'low',
+                        'notes' => 'Gambar gelap dan nominal tidak terbaca.',
+                    ])]]],
+                ]],
+            ]),
+        ]);
+
+        $this->postJson('/api/webhook/whatsapp?key=test-webhook-secret', [
+            'sender' => self::CUSTOMER_NUMBER,
+            'message' => 'bukti transfer',
+            'url' => 'https://example.test/blur.jpg',
+        ])->assertOk();
+
+        $this->assertReplyContains('kurang jelas', 'kirim ulang foto yang lebih terang');
+    }
+
+    public function test_admin_can_verify_a_payment_and_it_releases_the_dp_hold(): void
+    {
+        $order = Order::query()->create([
+            'order_code' => 'ORD-DP0001', 'customer_name' => 'Studio Loka',
+            'quantity' => 1200, 'core_team_units' => 1200, 'neighbor_units' => 0,
+            'start_date' => today()->toDateString(),
+            'estimated_finish_date' => today()->addDays(20)->toDateString(),
+            'status' => 'menunggu_dp', 'payment_status' => 'awaiting_verification',
+            'requires_dp' => true, 'dp_percent' => 50,
+            'total_price' => 180000000, 'dp_amount' => 90000000,
+            'warranty_note' => 'Tanpa garansi pecah.',
+        ]);
+
+        $this->send(self::ADMIN_NUMBER, 'sudah bayar ORD-DP0001')->assertOk()->assertJson(['status' => 'replied']);
+
+        $order->refresh();
+        $this->assertSame('paid', $order->payment_status);
+        $this->assertSame('pending', $order->status, 'DP yang sudah sah harus melepas status menunggu_dp.');
+        $this->assertReplyContains('pembayaran ditandai "Sudah dibayar"', 'otomatis berubah dari Menunggu DP');
+    }
+
+    public function test_admin_can_list_the_payment_queue(): void
+    {
+        Order::query()->create([
+            'order_code' => 'ORD-QUEUE1', 'customer_name' => 'Rani',
+            'quantity' => 3, 'core_team_units' => 3,
+            'start_date' => today()->toDateString(),
+            'estimated_finish_date' => today()->addDays(2)->toDateString(),
+            'status' => 'pending', 'payment_status' => 'awaiting_verification',
+            'payment_note' => 'Bacaan AI: Nominal Rp 600.000 · Bank BCA.',
+            'warranty_note' => 'Tanpa garansi pecah.',
+        ]);
+
+        $this->send(self::ADMIN_NUMBER, 'bayar')->assertOk();
+
+        $this->assertReplyContains('Perlu dicek pembayaran', 'ORD-QUEUE1', 'Bacaan AI: Nominal Rp 600.000');
+    }
+
+    public function test_free_form_question_is_answered_by_ai_grounded_in_shop_data(): void
+    {
+        config(['services.groq.api_key' => 'test-groq-key', 'services.groq.model' => 'test-model']);
+
+        Product::query()->create([
+            'slug' => 'vas-lembah', 'name' => 'Vas Lembah', 'category' => 'Vas bunga',
+            'price' => 285000, 'height_cm' => 42, 'diameter_cm' => 18,
+            'est_minutes_per_unit' => 95, 'description' => 'Vas tinggi buatan tangan.', 'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'Vas Lembah harganya Rp 285.000, tinggi 42 cm, pengerjaan sekitar 95 menit.']]],
+            ]),
+        ]);
+
+        $this->send(self::CUSTOMER_NUMBER, 'kalau vas lembah harganya berapa dan tingginya berapa?')->assertOk();
+
+        $this->assertReplyContains('Vas Lembah harganya Rp 285.000');
+
+        // Pastikan model benar-benar diberi data bengkel, bukan pertanyaan mentah saja.
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), 'api.groq.com')
+            && str_contains($request['messages'][1]['content'], 'KATALOG PRODUK AKTIF')
+            && str_contains($request['messages'][1]['content'], 'Vas Lembah'));
+    }
+
+    public function test_question_falls_back_to_database_when_ai_is_unavailable(): void
+    {
+        config(['services.groq.api_key' => '', 'services.gemini.api_key' => '']);
+
+        Product::query()->create([
+            'slug' => 'kendi-sela', 'name' => 'Kendi Sela', 'category' => 'Kendi air',
+            'price' => 195000, 'est_minutes_per_unit' => 75,
+            'description' => 'Kendi bulat.', 'is_active' => true,
+        ]);
+
+        $this->send(self::CUSTOMER_NUMBER, 'apakah bisa dibuat ukuran jumbo?')->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertReplyContains('Kendi Sela', 'Rp 195.000', 'Kirim "katalog"');
+    }
+
+    public function test_ai_question_includes_the_design_being_discussed(): void
+    {
+        config(['services.groq.api_key' => 'test-groq-key', 'services.groq.model' => 'test-model']);
+
+        $design = $this->previewDesign('WA-QA0001', 90);
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'Desain ini pakai finishing matte dengan warna terakota.']]],
+            ]),
+        ]);
+
+        $this->send(self::CUSTOMER_NUMBER, 'desain WA-QA0001 ini pakai finishing apa ya?')->assertOk();
+
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), 'api.groq.com')
+            && str_contains($request['messages'][1]['content'], 'DESAIN YANG SEDANG DIBICARAKAN'));
+    }
+
+    public function test_design_request_still_goes_to_the_design_generator(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-gemini-key',
+            'services.gemini.model' => 'test-model',
+        ]);
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode($this->designParameters())]]],
+                ]],
+            ]),
+        ]);
+
+        $this->send(self::CUSTOMER_NUMBER, 'Mau bikin vas tinggi 45 cm warna terakota doff motif garis')->assertOk();
+
+        $this->assertDatabaseHas('designs_3d', ['source' => 'wa_customer']);
+        $this->assertReplyContains('sudah jadi', '/preview/');
+    }
+
+    private function designParameters(): array
+    {
+        return [
+            'title' => 'Vas Terakota Bergaris',
+            'shape_type' => 'vas',
+            'height_cm' => 45,
+            'diameter_cm' => 22,
+            'neck_ratio' => 0.46,
+            'belly_ratio' => 1,
+            'base_ratio' => 0.55,
+            'shoulder_ratio' => 0.86,
+            'foot_height_ratio' => 0.08,
+            'rim_flare_ratio' => 1.04,
+            'wall_thickness_ratio' => 0.04,
+            'color_hex' => '#ad563f',
+            'finish' => 'matte',
+            'motif' => 'vertical_ribs',
+            'surface_texture' => 'ribbed',
+            'rim_style' => 'plain',
+            'foot_style' => 'flat',
+            'handle_count' => 0,
+            'spout_ratio' => 0,
+            'detail_level' => 3,
+            'estimated_minutes_per_unit' => 90,
+            'estimated_price_idr' => 150000,
+            'craft_notes' => 'Buat garis vertikal konsisten pada badan vas.',
+            'profile_points' => [
+                ['height_ratio' => 0, 'radius_ratio' => 0.4],
+                ['height_ratio' => 0.14, 'radius_ratio' => 0.55],
+                ['height_ratio' => 0.28, 'radius_ratio' => 0.72],
+                ['height_ratio' => 0.42, 'radius_ratio' => 0.9],
+                ['height_ratio' => 0.57, 'radius_ratio' => 1],
+                ['height_ratio' => 0.71, 'radius_ratio' => 0.83],
+                ['height_ratio' => 0.86, 'radius_ratio' => 0.55],
+                ['height_ratio' => 1, 'radius_ratio' => 0.46],
+            ],
+        ];
     }
 
     private function previewDesign(string $code, int $minutes): Design3d

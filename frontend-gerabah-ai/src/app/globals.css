@@ -245,6 +245,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .table-edit-input.price { width: 92px; }
   .toggle-label { display: inline-flex; align-items: center; gap: 5px; font-size: 9px; }
   .status-select { min-height: 27px; padding: 3px 5px; border: 1px solid #dce2d9; background: #fff; color: #40554a; font-size: 9px; }
+.payment-cell { display: grid; gap: 4px; }
+.payment-select { max-width: 132px; }
+.payment-badge { justify-self: start; padding: 2px 7px; border: 1px solid #dce2d9; background: #f4f6f1; color: #5a6b60; font-size: 8px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.payment-badge.paid { border-color: #b7cdb8; background: #e6efe4; color: #3a6345; }
+.payment-badge.awaiting_verification { border-color: #dbc99a; background: #f6efdb; color: #85683a; }
+.payment-badge.rejected { border-color: #dcb4aa; background: #f7e7e3; color: #93483a; }
+.payment-cell small { max-width: 190px; color: #859087; font-size: 8px; line-height: 1.5; }
+.payment-cell small.payment-note { color: #6f7d73; font-style: italic; }
+.payment-cell a { display: inline-flex; align-items: center; gap: 4px; color: #476853; font-size: 8px; font-weight: 700; }
+.payment-line { color: #7d8a81 !important; }
+.payment-line.paid { color: #3a6345 !important; }
+.payment-line.awaiting_verification { color: #85683a !important; }
+.payment-line.rejected { color: #93483a !important; }
   .table-save { min-height: 27px; white-space: nowrap; }
   .logout-button { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid #e0e5dd; background: #fbfcf8; color: #6b796e; cursor: pointer; }
   .logout-button:hover { border-color: #b97a67; color: #a64f3c; }
