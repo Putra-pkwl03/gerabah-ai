@@ -16,13 +16,16 @@ type CatalogProduct = {
 };
 
 const starterProducts: CatalogProduct[] = [
-  { id: "GD-014", name: "Vas Lembah", category: "Vas bunga · Edisi tanah", price: 285000, design: { design_code: "GD-014", params_json: { color_hex: "#b85d43", shape_type: "vas" } } },
-  { id: "GD-021", name: "Kendi Sela", category: "Kendi air · Putar tangan", price: 195000, design: { design_code: "GD-021", params_json: { color_hex: "#648b79", shape_type: "kendi" } } },
-  { id: "GD-033", name: "Mangkuk Rona", category: "Mangkuk saji · Glasir satin", price: 145000, design: { design_code: "GD-033", params_json: { color_hex: "#d2a64e", shape_type: "mangkuk" } } },
+  { id: "GD-014", slug: "vas-lembah", name: "Vas Lembah", category: "Vas bunga · Edisi tanah", price: 285000, design: { design_code: "GD-014", params_json: { color_hex: "#b85d43", shape_type: "vas" } } },
+  { id: "GD-021", slug: "kendi-sela", name: "Kendi Sela", category: "Kendi air · Putar tangan", price: 195000, design: { design_code: "GD-021", params_json: { color_hex: "#648b79", shape_type: "kendi" } } },
+  { id: "GD-033", slug: "mangkuk-rona", name: "Mangkuk Rona", category: "Mangkuk saji · Glasir satin", price: 145000, design: { design_code: "GD-033", params_json: { color_hex: "#d2a64e", shape_type: "mangkuk" } } },
 ];
 
-function whatsappLink(productName: string, phone: string) {
-  const message = `Halo, saya tertarik dengan ${productName} dari Gerabah Darno.`;
+function whatsappLink(productName: string, phone: string, product?: CatalogProduct) {
+  const productDetails = product?.slug
+    ? `\nSlug produk: ${product.slug}\nHarga katalog: Rp ${Number(product.price).toLocaleString("id-ID")}`
+    : "";
+  const message = `Halo, saya ingin membeli ${productName} dari Gerabah Darno.${productDetails}`;
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
@@ -97,13 +100,13 @@ export default function Home() {
         <div className="product-grid">
           {products.map((product, index) => (
             <article className="product-item" key={product.id}>
-              <a className={`product-visual ${shapeClass(product.design?.params_json?.shape_type)}`} href={whatsappLink(product.name, whatsappNumber)} aria-label={`Tanya ${product.name} melalui WhatsApp`}>
+              <a className={`product-visual ${shapeClass(product.design?.params_json?.shape_type)}`} href={whatsappLink(product.name, whatsappNumber, product)} aria-label={`Tanya ${product.name} melalui WhatsApp`}>
                 <span className="product-number">{product.design?.design_code ?? product.slug}</span>
                 <span className="product-pot" style={{ "--pot-color": product.design?.params_json?.color_hex ?? "#ad563f" } as React.CSSProperties} />
                 <span className="product-view-label">Lihat karya <ArrowUpRight size={14} /></span>
               </a>
               <div className="product-meta"><div><p>{product.category}</p><h3>{product.name}</h3></div><span className="product-price">Rp {Number(product.price).toLocaleString("id-ID")}</span></div>
-              <a className="product-order" href={whatsappLink(product.name, whatsappNumber)}>Pesan via WhatsApp <ArrowUpRight size={14} /></a>
+              <a className="product-order" href={whatsappLink(product.name, whatsappNumber, product)}>Pesan via WhatsApp <ArrowUpRight size={14} /></a>
               <span className="product-index">0{index + 1}</span>
             </article>
           ))}
