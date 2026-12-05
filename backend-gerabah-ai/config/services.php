@@ -54,6 +54,7 @@ return [
         'token' => env('FONNTE_TOKEN'),
         'webhook_secret' => env('FONNTE_WEBHOOK_SECRET'),
         'device_number' => env('FONNTE_DEVICE_NUMBER'),
+        'admin_number' => env('FONNTE_ADMIN_NUMBER'),
     ],
 
 ];

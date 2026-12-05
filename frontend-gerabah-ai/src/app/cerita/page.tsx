@@ -1,7 +1,7 @@
 import Link from "next/link";
-import Image from "next/image";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, LockKeyhole } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
 import StorefrontHeader from "@/components/storefront-header";
+import StorefrontFooter from "@/components/storefront-footer";
 
 const processSteps = [
   {
@@ -26,10 +26,7 @@ export default function StoryPage() {
 
   return (
     <main className="storefront story-page">
-      <StorefrontHeader
-        isHome={false}
-        whatsappNumber={whatsappNumber}
-      />
+      <StorefrontHeader isHome={false} />
 
       <section className="story-hero">
         <div className="story-hero-copy">
@@ -89,11 +86,7 @@ export default function StoryPage() {
         </div>
       </section>
 
-      <footer className="site-footer">
-        <Link className="wordmark wordmark-footer" href="/"><Image className="wordmark-logo" src="/logo.png" alt="" aria-hidden="true" width={38} height={38} /><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link>
-        <p>Tanah Kasongan, dibentuk dengan tangan.</p>
-        <Link className="admin-login-link" href="/login"><LockKeyhole size={13} /> Area Pak Darno</Link>
-      </footer>
+      <StorefrontFooter whatsappNumber={whatsappNumber} />
     </main>
   );
 }

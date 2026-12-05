@@ -198,6 +198,7 @@ class AdminController extends Controller
         $input = $request->validate([
             'settings' => ['required', 'array'],
             'settings.wa_bot_number' => ['sometimes', 'string', 'max:32'],
+            'settings.admin_wa_number' => ['sometimes', 'nullable', 'string', 'max:32'],
             'settings.shipping_warranty_policy' => ['sometimes', 'string', 'max:2000'],
             'settings.dp_policy' => ['sometimes', 'string', 'max:2000'],
             'settings.workshop_address' => ['sometimes', 'string', 'max:500'],

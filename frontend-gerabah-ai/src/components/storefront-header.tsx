@@ -7,15 +7,9 @@ import { Menu, Sparkles, X } from "lucide-react";
 
 type StorefrontHeaderProps = {
   isHome: boolean;
-  whatsappNumber: string;
 };
 
-function whatsappQuestionLink(subject: string, phone: string) {
-  const message = `Halo, saya ingin bertanya tentang ${subject} Gerabah Darno.`;
-  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-}
-
-export default function StorefrontHeader({ isHome, whatsappNumber }: StorefrontHeaderProps) {
+export default function StorefrontHeader({ isHome }: StorefrontHeaderProps) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const collectionHref = isHome ? "#koleksi" : "/#koleksi";
@@ -43,7 +37,6 @@ export default function StorefrontHeader({ isHome, whatsappNumber }: StorefrontH
           <Link href={collectionHref}>Koleksi</Link>
           <Link href="/cerita">Cerita gerabah</Link>
           <Link href="/custom">3D Customizer</Link>
-          <a href={whatsappQuestionLink("jadwal dan kapasitas produksi", whatsappNumber)}>Jadwal &amp; kapasitas</a>
         </nav>
         <Link className="header-cta" href="/custom">Buat desain 3D <Sparkles size={14} /></Link>
         <button
@@ -61,7 +54,6 @@ export default function StorefrontHeader({ isHome, whatsappNumber }: StorefrontH
             <Link href={collectionHref} onClick={closeMobileMenu}>Koleksi</Link>
             <Link href="/cerita" onClick={closeMobileMenu}>Cerita gerabah</Link>
             <Link href="/custom" onClick={closeMobileMenu}>3D Customizer</Link>
-            <a href={whatsappQuestionLink("jadwal dan kapasitas produksi", whatsappNumber)} onClick={closeMobileMenu}>Jadwal &amp; kapasitas</a>
             <Link className="mobile-nav-cta" href="/custom" onClick={closeMobileMenu}>Buat desain 3D <Sparkles size={14} /></Link>
           </nav>
         )}

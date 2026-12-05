@@ -3,8 +3,10 @@
 import type { FormEvent } from "react";
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Sparkles } from "lucide-react";
+import { ArrowRight, ExternalLink, Sparkles } from "lucide-react";
 import PotteryViewer from "@/components/pottery-viewer";
+import StorefrontHeader from "@/components/storefront-header";
+import StorefrontFooter from "@/components/storefront-footer";
 
 type ShapeType = "vas" | "kendi" | "mangkuk" | "pot";
 type DesignParameters = {
@@ -103,8 +105,8 @@ export default function CustomDesignPage() {
     }
   }
 
-  return <main className="custom-page">
-    <header className="custom-page-header"><Link className="wordmark" href="/"><span className="wordmark-mark">D</span><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link><Link className="text-link" href="/"><ArrowLeft size={14} /> Kembali ke katalog</Link></header>
+  return <main className="storefront custom-page">
+    <StorefrontHeader isHome={false} />
     <section className="custom-editor">
       <div className="custom-editor-copy"><p className="eyebrow">Studio desain terbuka</p><h1>Bayangkan bentuknya.<br /><em>Kami putarkan.</em></h1><p>Tulis desain awal, lalu lanjutkan dengan instruksi perubahan. AI akan memakai rancangan terakhir sebagai konteks dan menjaga detail yang tidak kamu minta untuk diubah.</p>
         <form className="custom-form" onSubmit={generate}>
@@ -127,6 +129,6 @@ export default function CustomDesignPage() {
         {design && <div className="preview-actions"><Link className="button button-outline" href={`/preview/${design.design_code}`}>Buka dan bagikan desain <ExternalLink size={14} /></Link><p>{design.params_json.craft_notes}</p></div>}
       </div>
     </section>
-    <footer className="custom-page-footer"><span>Setiap revisi menyimpan tautan desain terbaru.</span><span>Gerabah Darno · Kasongan</span></footer>
+    <StorefrontFooter whatsappNumber={process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? ""} />
   </main>;
 }

@@ -25,7 +25,7 @@ class DatabaseSeeder extends Seeder
             ['email' => env('ADMIN_EMAIL', 'pakdarno@gerabah.local')],
             [
                 'name' => 'Pak Darno',
-                'password' => $adminPassword,
+                'password' => $adminPassword,   
                 'is_admin' => true,
             ],
         );
@@ -112,6 +112,7 @@ class DatabaseSeeder extends Seeder
 
         foreach ([
             'wa_bot_number' => '6285117188786',
+            'admin_wa_number' => env('FONNTE_ADMIN_NUMBER', ''),
             'shipping_warranty_policy' => 'Tanpa garansi pecah selama pengiriman.',
             'dp_policy' => 'Uang muka dan jadwal disepakati langsung dengan bengkel.',
             'workshop_address' => 'Kasongan, Bantul, Yogyakarta',
