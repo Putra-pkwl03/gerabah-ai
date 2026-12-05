@@ -76,3 +76,5 @@ cd frontend-gerabah-ai; npm run dev
 ```
 
 Halaman utama frontend akan menampilkan status koneksi ke backend secara langsung.
+
+SELAMAT MENGERJAKAN !!!
