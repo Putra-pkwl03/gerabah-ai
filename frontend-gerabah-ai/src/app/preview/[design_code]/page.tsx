@@ -18,6 +18,25 @@ type Design = {
   est_minutes_per_unit: number;
 };
 
+const LABELS: Record<string, Record<string, string>> = {
+  finish: { matte: "Matte / doff", satin: "Satin", gloss: "Mengkilap", speckled: "Bintik alami" },
+  motif: {
+    none: "Polos tanpa motif",
+    vertical_ribs: "Rusuk vertikal",
+    horizontal_grooves: "Garis melingkar",
+    spiral_groove: "Alur spiral",
+    carved_waves: "Ukiran gelombang",
+  },
+  surface_texture: { smooth: "Halus", ribbed: "Berusuk", hammered: "Tempaan", speckled: "Berbintik" },
+  rim_style: { plain: "Bibir polos", flared: "Bibir melebar", rolled: "Bibir tebal melingkar", sharp: "Bibir tipis" },
+  foot_style: { flat: "Dasar rata", ring: "Dasar bercincin", pedestal: "Dasar bertumpu" },
+  shape_type: { vas: "Vas", kendi: "Kendi", mangkuk: "Mangkuk", pot: "Pot" },
+};
+
+function label(kind: string, value?: unknown): string | null {
+  if (typeof value !== "string" || value === "") return null;
+  return LABELS[kind]?.[value] ?? value;
+}
 function PreviewContent() {
   const { design_code } = useParams<{ design_code: string }>();
   const [design, setDesign] = useState<Design | null>(null);
@@ -62,7 +81,7 @@ function PreviewContent() {
     <header className="custom-page-header"><Link className="wordmark" href="/"><span className="wordmark-mark">D</span><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link><Link className="text-link" href="/"><ArrowLeft size={14} /> Kembali ke katalog</Link></header>
     <section className="preview-layout">
       <div className="preview-model"><div className="custom-preview-head"><span>DESAIN {design.design_code}</span><span>PUTAR UNTUK MELIHAT</span></div><PotteryViewer className="preview-canvas" parameters={params} /><div className="custom-preview-foot"><span>Pratinjau 3D interaktif</span><span>GERABAH DARNO</span></div></div>
-      <article className="preview-details"><p className="eyebrow">Rancangan gerabah · {design.ai_provider === "groq" ? "Groq Qwen 3.8" : design.ai_provider === "gemini" ? "Gemini Flash Lite" : "Studio"}</p><h1>{design.title}</h1><p className="preview-prompt">{design.prompt_text}</p><dl className="preview-specs"><div><dt>Tinggi</dt><dd>{params.height_cm ?? "—"} cm</dd></div><div><dt>Diameter</dt><dd>{params.diameter_cm ?? "—"} cm</dd></div><div><dt>Estimasi waktu</dt><dd>{design.est_minutes_per_unit} menit</dd></div><div><dt>Estimasi harga</dt><dd>Rp {Number(design.estimated_price).toLocaleString("id-ID")}</dd></div></dl><div className="preview-parameter-list">{[["Finishing", params.finish], ["Motif", params.motif], ["Tekstur", params.surface_texture], ["Bibir", params.rim_style], ["Kaki", params.foot_style], ["Detail", params.detail_level ? `${params.detail_level}/5` : null], ["Pegangan", params.handle_count ? `${params.handle_count} buah` : "Tanpa pegangan"], ["Profil", params.profile_points?.length ? `${params.profile_points.length} titik geometri` : null]].filter((entry) => entry[1]).map(([label, value]) => <span className="parameter-chip" key={label}><small>{label}</small>{value}</span>)}</div><p className="preview-craft-note">{params.craft_notes}</p>
+      <article className="preview-details"><p className="eyebrow">Rancangan gerabah · {design.ai_provider === "groq" ? "Groq Qwen 3.8" : design.ai_provider === "gemini" ? "Gemini Flash Lite" : "Studio"}</p><h1>{design.title}</h1><p className="preview-prompt">{design.prompt_text}</p><dl className="preview-specs"><div><dt>Bentuk</dt><dd>{label("shape_type", params.shape_type) ?? "—"}</dd></div><div><dt>Tinggi</dt><dd>{params.height_cm ?? "—"} cm</dd></div><div><dt>Diameter</dt><dd>{params.diameter_cm ?? "—"} cm</dd></div><div><dt>Estimasi waktu</dt><dd>{design.est_minutes_per_unit} menit</dd></div><div><dt>Estimasi harga</dt><dd>Rp {Number(design.estimated_price).toLocaleString("id-ID")}</dd></div></dl><div className="preview-parameter-list">{[["Motif", label("motif", params.motif)], ["Finishing", label("finish", params.finish)], ["Tekstur", label("surface_texture", params.surface_texture)], ["Bibir", label("rim_style", params.rim_style)], ["Kaki", label("foot_style", params.foot_style)], ["Detail", params.detail_level ? `${params.detail_level}/5` : null], ["Pegangan", params.handle_count ? `${params.handle_count} buah` : "Tanpa pegangan"], ["Profil", params.profile_points?.length ? `${params.profile_points.length} titik geometri` : null]].filter((entry) => entry[1]).map(([label, value]) => <span className="parameter-chip" key={String(label)}><small>{label}</small>{value}</span>)}</div><p className="preview-craft-note">{params.craft_notes}</p>
         <div className="preview-quantity">
           <span>Jumlah unit</span>
           <div className="quantity-control">

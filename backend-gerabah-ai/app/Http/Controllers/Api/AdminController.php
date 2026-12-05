@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductionCapacity;
 use App\Models\ShopSetting;
+use App\Services\WorkshopAssistant;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -18,7 +19,7 @@ class AdminController extends Controller
 {
     public function overview(): JsonResponse
     {
-        $activeOrders = Order::query()->whereIn('status', ['pending', 'in_progress']);
+        $activeOrders = Order::query()->whereIn('status', Order::ACTIVE_STATUSES);
         $orders = (clone $activeOrders)->with(['product', 'design'])->latest()->limit(8)->get();
 
         return response()->json([
@@ -27,6 +28,8 @@ class AdminController extends Controller
                 'units_in_progress' => (clone $activeOrders)->sum('quantity'),
                 'saved_designs' => Design3d::count(),
                 'active_products' => Product::where('is_active', true)->count(),
+                'awaiting_payment' => Order::query()->where('payment_status', 'awaiting_verification')->count(),
+                'waiting_dp' => Order::query()->where('status', 'menunggu_dp')->count(),
             ],
             'capacities' => $this->capacityData(),
             'orders' => $orders,
@@ -120,6 +123,27 @@ class AdminController extends Controller
         return response()->json(Order::with(['product', 'design'])->latest()->paginate(30));
     }
 
+    /**
+     * Pesanan yang menunggu aksi Pak Darno: bukti bayar dan DP.
+     */
+    public function paymentQueue(): JsonResponse
+    {
+        $awaiting = Order::query()
+            ->with(['product', 'design'])
+            ->where('payment_status', 'awaiting_verification')
+            ->oldest()
+            ->get();
+
+        $waitingDp = Order::query()
+            ->with(['product', 'design'])
+            ->where('status', 'menunggu_dp')
+            ->where('payment_status', '!=', 'paid')
+            ->oldest()
+            ->get();
+
+        return response()->json(['data' => ['awaiting_verification' => $awaiting, 'waiting_dp' => $waitingDp]]);
+    }
+
     public function storeOrder(Request $request): JsonResponse
     {
         $input = $request->validate([
@@ -132,7 +156,9 @@ class AdminController extends Controller
             'neighbor_units' => ['nullable', 'integer', 'min:0'],
             'start_date' => ['nullable', 'date'],
             'estimated_finish_date' => ['nullable', 'date', 'after_or_equal:start_date'],
-            'status' => ['nullable', Rule::in(['pending', 'in_progress', 'completed', 'rejected'])],
+            'status' => ['nullable', Rule::in(WorkshopAssistant::ORDER_STATUSES)],
+            'payment_status' => ['nullable', Rule::in(['unpaid', 'awaiting_verification', 'paid', 'rejected'])],
+            'dp_percent' => ['nullable', 'integer', 'min:'.Order::DP_MIN_PERCENT, 'max:'.Order::DP_MAX_PERCENT],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
@@ -147,6 +173,13 @@ class AdminController extends Controller
         }
 
         $design = isset($input['design_code']) ? Design3d::where('design_code', $input['design_code'])->first() : null;
+        $product = isset($input['product_id']) ? Product::find($input['product_id']) : null;
+        $unitPrice = (float) ($product->price ?? $design->estimated_price ?? 0);
+        $total = $input['quantity'] * $unitPrice;
+        $requiresDp = $input['quantity'] > Order::DP_THRESHOLD_UNITS;
+        $dpPercent = $input['dp_percent'] ?? Order::DP_MIN_PERCENT;
+        $paymentStatus = $input['payment_status'] ?? 'unpaid';
+
         $order = Order::create([
             'order_code' => $this->nextOrderCode(),
             'customer_name' => $input['customer_name'],
@@ -158,7 +191,12 @@ class AdminController extends Controller
             'neighbor_units' => $neighborUnits,
             'start_date' => $input['start_date'] ?? today(),
             'estimated_finish_date' => $input['estimated_finish_date'] ?? today()->addDays(7),
-            'status' => $input['status'] ?? 'pending',
+            'status' => $input['status'] ?? ($requiresDp && $paymentStatus !== 'paid' ? 'menunggu_dp' : 'pending'),
+            'payment_status' => $paymentStatus,
+            'requires_dp' => $requiresDp,
+            'dp_percent' => $requiresDp ? $dpPercent : null,
+            'total_price' => $total,
+            'dp_amount' => $requiresDp ? $total * $dpPercent / 100 : null,
             'warranty_note' => ShopSetting::where('key', 'shipping_warranty_policy')->value('value') ?? 'Tanpa garansi pecah selama pengiriman',
             'notes' => $input['notes'] ?? null,
         ]);
@@ -169,7 +207,9 @@ class AdminController extends Controller
     public function updateOrder(Request $request, Order $order): JsonResponse
     {
         $input = $request->validate([
-            'status' => ['sometimes', 'required', Rule::in(['pending', 'in_progress', 'completed', 'rejected'])],
+            'status' => ['sometimes', 'required', Rule::in(WorkshopAssistant::ORDER_STATUSES)],
+            'payment_status' => ['sometimes', 'required', Rule::in(['unpaid', 'awaiting_verification', 'paid', 'rejected'])],
+            'dp_percent' => ['sometimes', 'nullable', 'integer', 'min:'.Order::DP_MIN_PERCENT, 'max:'.Order::DP_MAX_PERCENT],
             'core_team_units' => ['sometimes', 'required', 'integer', 'min:0'],
             'neighbor_units' => ['sometimes', 'required', 'integer', 'min:0'],
             'start_date' => ['sometimes', 'nullable', 'date'],
@@ -181,6 +221,16 @@ class AdminController extends Controller
         $neighbor = $input['neighbor_units'] ?? $order->neighbor_units;
         if ($core + $neighbor !== $order->quantity) {
             throw ValidationException::withMessages(['neighbor_units' => 'Jumlah alokasi tim harus sama dengan jumlah pesanan.']);
+        }
+
+        // Menandai pembayaran sah otomatis melepas pesanan dari status menunggu DP.
+        if (($input['payment_status'] ?? null) === 'paid' && $order->status === 'menunggu_dp' && ! isset($input['status'])) {
+            $input['status'] = 'pending';
+        }
+
+        if (array_key_exists('dp_percent', $input) && $order->total_price !== null) {
+            $percent = $input['dp_percent'] ?? Order::DP_MIN_PERCENT;
+            $input['dp_amount'] = (float) $order->total_price * $percent / 100;
         }
 
         $order->update($input);
@@ -216,7 +266,7 @@ class AdminController extends Controller
         return ProductionCapacity::query()->where('is_active', true)->orderBy('id')->get()->map(function (ProductionCapacity $capacity) {
             $column = $capacity->group_code === 'neighbor_network' ? 'neighbor_units' : 'core_team_units';
             $used = Order::query()
-                ->whereIn('status', ['pending', 'in_progress'])
+                ->whereIn('status', Order::ACTIVE_STATUSES)
                 ->whereDate('start_date', '<=', today())
                 ->whereDate('estimated_finish_date', '>=', today())
                 ->sum($column);

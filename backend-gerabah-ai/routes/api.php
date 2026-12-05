@@ -33,6 +33,7 @@ Route::prefix('admin')->group(function () {
         Route::put('/products/{product}', [AdminController::class, 'updateProduct']);
         Route::delete('/products/{product}', [AdminController::class, 'deleteProduct']);
         Route::get('/orders', [AdminController::class, 'orders']);
+        Route::get('/orders/payments', [AdminController::class, 'paymentQueue']);
         Route::post('/orders', [AdminController::class, 'storeOrder']);
         Route::patch('/orders/{order}', [AdminController::class, 'updateOrder']);
         Route::get('/settings', [AdminController::class, 'settings']);
