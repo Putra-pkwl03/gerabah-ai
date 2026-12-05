@@ -1,26 +1,37 @@
 <?php
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\AdminAuthController;
+use App\Http\Controllers\Api\AdminController;
+use App\Http\Controllers\Api\DesignController;
+use App\Http\Controllers\Api\PublicController;
 
-/*
-|--------------------------------------------------------------------------
-| API Routes
-|--------------------------------------------------------------------------
-|
-| All routes here are prefixed with /api automatically.
-|
-*/
+Route::prefix('public')->group(function () {
+    Route::get('/catalog', [PublicController::class, 'catalog']);
+    Route::post('/designs/generate', [DesignController::class, 'generate'])->middleware('throttle:8,1');
+    Route::get('/designs/{design_code}', [DesignController::class, 'show']);
+});
 
-Route::get('/health', fn () => response()->json([
-    'status' => 'ok',
-    'service' => 'backend-gerabah-ai',
-    'app' => config('app.name'),
-    'environment' => app()->environment(),
-    'time' => now()->toIso8601String(),
-]));
-
-Route::get('/version', fn () => response()->json([
-    'name' => config('app.name'),
-    'laravel' => app()->version(),
-    'php' => PHP_VERSION,
-]));
+Route::prefix('admin')->group(function () {
+    Route::post('/login', [AdminAuthController::class, 'login'])->middleware('throttle:6,1');
+    Route::middleware(['auth:sanctum', 'admin'])->group(function () {
+        Route::post('/logout', [AdminAuthController::class, 'logout']);
+        Route::get('/session', [AdminAuthController::class, 'session']);
+        Route::get('/overview', [AdminController::class, 'overview']);
+        Route::get('/capacities', [AdminController::class, 'capacities']);
+        Route::put('/capacities/{capacity}', [AdminController::class, 'updateCapacity']);
+        Route::post('/designs/generate', [DesignController::class, 'generateForAdmin'])->middleware('throttle:8,1');
+        Route::get('/designs', [AdminController::class, 'designs']);
+        Route::post('/designs/{design_code}/publish', [AdminController::class, 'publishDesign']);
+        Route::get('/products', [AdminController::class, 'products']);
+        Route::post('/products', [AdminController::class, 'storeProduct']);
+        Route::put('/products/{product}', [AdminController::class, 'updateProduct']);
+        Route::delete('/products/{product}', [AdminController::class, 'deleteProduct']);
+        Route::get('/orders', [AdminController::class, 'orders']);
+        Route::post('/orders', [AdminController::class, 'storeOrder']);
+        Route::patch('/orders/{order}', [AdminController::class, 'updateOrder']);
+        Route::get('/settings', [AdminController::class, 'settings']);
+        Route::put('/settings', [AdminController::class, 'updateSettings']);
+    });
+});
