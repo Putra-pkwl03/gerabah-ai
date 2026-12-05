@@ -80,6 +80,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .product-price { margin-top: 14px; color: var(--forest); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .product-order { min-height: 38px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); font-size: 11px; font-weight: 600; }
 .product-index { position: absolute; top: 296px; right: 0; color: #88948b; font-size: 9px; }
+.product-quantity { min-height: 43px; display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); }
+.product-quantity > span { color: var(--muted); font-size: 10px; }
+.product-quantity > small { margin-left: auto; color: #8a948b; font-size: 9px; text-align: right; }
+.quantity-control { display: inline-flex; align-items: center; border: 1px solid var(--line); }
+.quantity-control button { width: 25px; height: 24px; display: grid; place-items: center; border: 0; background: transparent; color: var(--ink); font-size: 13px; line-height: 1; cursor: pointer; }
+.quantity-control button:disabled { opacity: 0.4; cursor: not-allowed; }
+.quantity-control button:hover:not(:disabled) { background: #e6e9df; }
+.quantity-control strong { min-width: 30px; text-align: center; font-size: 11px; }
+.chat-helper { min-height: 88px; padding: 17px 5.2%; display: flex; align-items: center; justify-content: space-between; gap: 22px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #f4f5f0; }
+.chat-helper-copy { max-width: 520px; }
+.chat-helper-copy .eyebrow { margin: 0 0 5px; }
+.chat-helper-copy strong { display: block; color: var(--ink); font-family: var(--font-display), Georgia, serif; font-size: 16px; font-weight: 500; line-height: 1.45; }
+.chat-helper-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-helper-actions a { min-height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #cfd8cd; background: #fff; color: #40564a; font-size: 10px; font-weight: 600; }
+.chat-helper-actions a:hover { border-color: var(--forest); color: var(--forest); }
 .custom-band { min-height: 373px; padding: 70px 10%; position: relative; display: grid; grid-template-columns: 1.5fr 0.7fr; align-items: center; gap: 12%; overflow: hidden; background: #244b43; color: #f2f2eb; }
 .custom-copy { max-width: 560px; position: relative; z-index: 1; }
 .custom-copy .eyebrow { color: #b6c9b8; }
@@ -199,6 +214,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .settings-form .button { border: 0; cursor: pointer; }
 .policy-note { padding: 19px; border-left: 3px solid #d2a64e; background: #eeeede; color: #617067; font-size: 11px; line-height: 1.7; }
 .policy-note strong { display: block; margin-bottom: 7px; color: var(--ink); font-size: 11px; }
+.command-list { margin: 11px 0 10px; display: grid; gap: 6px; }
+.command-list span { display: block; color: #617067; font-size: 10px; line-height: 1.5; }
+.command-list code { margin-right: 6px; padding: 2px 6px; border: 1px solid #d9d3b6; background: #fbfaf0; color: #43584a; font-family: var(--font-body), system-ui, sans-serif; font-size: 9px; font-weight: 700; }
+.policy-note-foot { display: block; padding-top: 10px; border-top: 1px solid #ddd8bd; color: #7c877e; font-size: 9px; line-height: 1.6; }
 .dashboard-footnote { margin-top: 28px; padding-top: 12px; display: flex; justify-content: space-between; border-top: 1px solid #dfe3dc; color: #8a948d; font-size: 8px; letter-spacing: 0.1em; }
 .dashboard-footnote span:last-child { display: inline-flex; align-items: center; gap: 5px; }
   .capacity-row { grid-template-columns: minmax(100px, 0.8fr) minmax(65px, 1fr) 28px 54px 25px; }
@@ -278,6 +297,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .product-grid { grid-template-columns: 1fr; gap: 28px; }
   .product-visual { height: 255px; }
   .product-index { top: 266px; }
+  .product-quantity { gap: 7px; }
+  .product-quantity > small { display: none; }
+  .chat-helper { padding: 16px 20px; flex-direction: column; align-items: flex-start; gap: 12px; }
+  .chat-helper-copy strong { font-size: 14px; }
+  .chat-helper-actions { width: 100%; }
+  .chat-helper-actions a { flex: 1 1 auto; justify-content: center; }
   .custom-band { min-height: auto; padding: 54px 22px; grid-template-columns: 1fr; gap: 31px; }
   .custom-copy h2 { font-size: 38px; }
   .custom-copy > p:not(.eyebrow) { font-size: 12px; }
@@ -369,6 +394,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .parameter-chip { min-width: 88px; padding: 6px 8px; display: grid; gap: 2px; border: 1px solid #dfe4dc; background: #f8f9f4; color: #46584d; font-size: 9px; }
 .parameter-chip small { color: #89938b; font-size: 7px; letter-spacing: 0.08em; text-transform: uppercase; }
 .preview-craft-note { margin: 17px 0; color: #64736a; font-size: 11px; line-height: 1.7; }
+.preview-quantity { margin: 4px 0 17px; display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 11px; }
+.preview-quantity > span { color: #6f7b72; font-size: 10px; font-weight: 700; }
+.preview-quantity > small { color: #8a948b; font-size: 9px; }
+.preview-chat-preview { margin-top: 17px; padding: 12px 13px; display: grid; gap: 7px; border: 1px dashed #c9d3c7; background: #f7f8f3; }
+.preview-chat-preview > p { margin: 0; color: #7d8a81; font-size: 8px; letter-spacing: 0.1em; text-transform: uppercase; }
+.preview-chat-preview code { color: #3d5145; font-family: var(--font-body), system-ui, sans-serif; font-size: 10px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.preview-chat-preview button { justify-self: start; min-height: 29px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b9c9b9; background: #e8eee6; color: #365a43; font-size: 9px; font-weight: 700; cursor: pointer; }
 .preview-actions { display: flex; flex-wrap: wrap; gap: 9px; }
 .preview-actions .button { min-height: 42px; font-size: 10px; }
 .button-outline { border: 1px solid var(--ink); background: transparent; color: var(--ink); cursor: pointer; }
@@ -403,6 +435,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .preview-model { min-height: 350px; }
   .preview-canvas { min-height: 290px; }
   .preview-details h1 { font-size: 35px; }
+  .preview-quantity { grid-template-columns: auto auto; }
+  .preview-quantity > small { grid-column: 1 / -1; }
   .preview-actions { display: grid; grid-template-columns: 1fr; }
   .preview-actions .button { justify-content: space-between; }
 }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowUpRight, Check, Copy, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Copy, LoaderCircle, Minus, Plus } from "lucide-react";
 import PotteryViewer from "@/components/pottery-viewer";
 
 type Design = {
@@ -22,7 +22,13 @@ function PreviewContent() {
   const { design_code } = useParams<{ design_code: string }>();
   const [design, setDesign] = useState<Design | null>(null);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState("");
+  const [quantity, setQuantity] = useState(1);
+  const [origin, setOrigin] = useState("");
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
 
   useEffect(() => {
     fetch(`/api/public/designs/${encodeURIComponent(design_code)}`, { cache: "no-store" })
@@ -34,10 +40,10 @@ function PreviewContent() {
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Desain tidak ditemukan."));
   }, [design_code]);
 
-  async function copyLink() {
-    await navigator.clipboard.writeText(window.location.href);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+  async function copyText(text: string, key: string) {
+    await navigator.clipboard.writeText(text);
+    setCopied(key);
+    window.setTimeout(() => setCopied(""), 1800);
   }
 
   if (error) return <main className="preview-state"><p className="eyebrow">Tautan desain</p><h1>Desain belum ditemukan.</h1><Link className="button button-dark" href="/custom">Buat desain baru</Link></main>;
@@ -45,14 +51,30 @@ function PreviewContent() {
 
   const params = design.params_json;
   const whatsappNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "";
-  const message = `Halo Pak Darno, saya ingin bertanya tentang desain ${design.title} (${design.design_code}): ${window.location.origin}/preview/${design.design_code}`;
-  const whatsappUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
+  const previewUrl = `${origin}/preview/${design.design_code}`;
+  const quantityLine = quantity > 1 ? `\nJumlah: ${quantity}` : "";
+  const orderMessage = `Halo Pak Darno, saya ingin memesan desain ${design.title} (${design.design_code}).${quantityLine}\nTautan desain: ${previewUrl}`;
+  const askMessage = `Halo Pak Darno, saya ingin bertanya tentang desain ${design.title} (${design.design_code}): ${previewUrl}`;
+  const orderUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(orderMessage)}`;
+  const askUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(askMessage)}`;
 
   return <main className="preview-page">
     <header className="custom-page-header"><Link className="wordmark" href="/"><span className="wordmark-mark">D</span><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link><Link className="text-link" href="/"><ArrowLeft size={14} /> Kembali ke katalog</Link></header>
     <section className="preview-layout">
       <div className="preview-model"><div className="custom-preview-head"><span>DESAIN {design.design_code}</span><span>PUTAR UNTUK MELIHAT</span></div><PotteryViewer className="preview-canvas" parameters={params} /><div className="custom-preview-foot"><span>Pratinjau 3D interaktif</span><span>GERABAH DARNO</span></div></div>
-      <article className="preview-details"><p className="eyebrow">Rancangan gerabah · {design.ai_provider === "groq" ? "Groq Qwen 3.8" : design.ai_provider === "gemini" ? "Gemini Flash Lite" : "Studio"}</p><h1>{design.title}</h1><p className="preview-prompt">{design.prompt_text}</p><dl className="preview-specs"><div><dt>Tinggi</dt><dd>{params.height_cm ?? "—"} cm</dd></div><div><dt>Diameter</dt><dd>{params.diameter_cm ?? "—"} cm</dd></div><div><dt>Estimasi waktu</dt><dd>{design.est_minutes_per_unit} menit</dd></div><div><dt>Estimasi harga</dt><dd>Rp {Number(design.estimated_price).toLocaleString("id-ID")}</dd></div></dl><div className="preview-parameter-list">{[["Finishing", params.finish], ["Motif", params.motif], ["Tekstur", params.surface_texture], ["Bibir", params.rim_style], ["Kaki", params.foot_style], ["Detail", params.detail_level ? `${params.detail_level}/5` : null], ["Pegangan", params.handle_count ? `${params.handle_count} buah` : "Tanpa pegangan"], ["Profil", params.profile_points?.length ? `${params.profile_points.length} titik geometri` : null]].filter((entry) => entry[1]).map(([label, value]) => <span className="parameter-chip" key={label}><small>{label}</small>{value}</span>)}</div><p className="preview-craft-note">{params.craft_notes}</p><div className="preview-actions"><a className="button button-dark" href={whatsappUrl} target="_blank" rel="noreferrer">Pesan via WhatsApp <ArrowUpRight size={15} /></a><button className="button button-outline" type="button" onClick={copyLink}>{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Tautan tersalin" : "Salin tautan"}</button></div><p className="preview-code">Kode desain · {design.design_code} · {design.ai_model ?? ""}</p></article>
+      <article className="preview-details"><p className="eyebrow">Rancangan gerabah · {design.ai_provider === "groq" ? "Groq Qwen 3.8" : design.ai_provider === "gemini" ? "Gemini Flash Lite" : "Studio"}</p><h1>{design.title}</h1><p className="preview-prompt">{design.prompt_text}</p><dl className="preview-specs"><div><dt>Tinggi</dt><dd>{params.height_cm ?? "—"} cm</dd></div><div><dt>Diameter</dt><dd>{params.diameter_cm ?? "—"} cm</dd></div><div><dt>Estimasi waktu</dt><dd>{design.est_minutes_per_unit} menit</dd></div><div><dt>Estimasi harga</dt><dd>Rp {Number(design.estimated_price).toLocaleString("id-ID")}</dd></div></dl><div className="preview-parameter-list">{[["Finishing", params.finish], ["Motif", params.motif], ["Tekstur", params.surface_texture], ["Bibir", params.rim_style], ["Kaki", params.foot_style], ["Detail", params.detail_level ? `${params.detail_level}/5` : null], ["Pegangan", params.handle_count ? `${params.handle_count} buah` : "Tanpa pegangan"], ["Profil", params.profile_points?.length ? `${params.profile_points.length} titik geometri` : null]].filter((entry) => entry[1]).map(([label, value]) => <span className="parameter-chip" key={label}><small>{label}</small>{value}</span>)}</div><p className="preview-craft-note">{params.craft_notes}</p>
+        <div className="preview-quantity">
+          <span>Jumlah unit</span>
+          <div className="quantity-control">
+            <button type="button" onClick={() => setQuantity((value) => Math.max(1, value - 1))} disabled={quantity <= 1} aria-label="Kurangi jumlah unit"><Minus size={13} /></button>
+            <strong aria-live="polite">{quantity}</strong>
+            <button type="button" onClick={() => setQuantity((value) => Math.min(200, value + 1))} aria-label="Tambah jumlah unit"><Plus size={13} /></button>
+          </div>
+          <small>{quantity > 1 ? `Total estimasi Rp ${(Number(design.estimated_price) * quantity).toLocaleString("id-ID")} · bot membagi jadwal tim inti dan perajin tetangga` : `Estimasi total Rp ${Number(design.estimated_price).toLocaleString("id-ID")}`}</small>
+        </div>
+        <div className="preview-actions"><a className="button button-dark" href={orderUrl} target="_blank" rel="noreferrer">Pesan {quantity > 1 ? `${quantity} unit ` : ""}via WhatsApp <ArrowUpRight size={15} /></a><a className="button button-outline" href={askUrl} target="_blank" rel="noreferrer">Tanya dulu <ArrowUpRight size={14} /></a><button className="button button-outline" type="button" onClick={() => void copyText(previewUrl, "link")}>{copied === "link" ? <Check size={15} /> : <Copy size={15} />} {copied === "link" ? "Tautan tersalin" : "Salin tautan"}</button></div>
+        <div className="preview-chat-preview"><p>Contoh pesan yang akan dikirim ke bot</p><code>{orderMessage}</code><button type="button" onClick={() => void copyText(orderMessage, "chat")}>{copied === "chat" ? <Check size={13} /> : <Copy size={13} />} {copied === "chat" ? "Tersalin" : "Salin pesan"}</button></div>
+        <p className="preview-code">Kode desain · {design.design_code} · {design.ai_model ?? ""}</p></article>
     </section>
   </main>;
 }
