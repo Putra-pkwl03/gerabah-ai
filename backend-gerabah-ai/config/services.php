@@ -50,4 +50,10 @@ return [
         'url' => env('FRONTEND_URL', 'http://localhost:3000'),
     ],
 
+    'fonnte' => [
+        'token' => env('FONNTE_TOKEN'),
+        'webhook_secret' => env('FONNTE_WEBHOOK_SECRET'),
+        'device_number' => env('FONNTE_DEVICE_NUMBER'),
+    ],
+
 ];

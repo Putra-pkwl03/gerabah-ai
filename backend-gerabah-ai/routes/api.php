@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AdminAuthController;
 use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\DesignController;
+use App\Http\Controllers\Api\FonnteWebhookController;
 use App\Http\Controllers\Api\PublicController;
 
 Route::prefix('public')->group(function () {
@@ -12,6 +13,9 @@ Route::prefix('public')->group(function () {
     Route::post('/designs/generate', [DesignController::class, 'generate'])->middleware('throttle:8,1');
     Route::get('/designs/{design_code}', [DesignController::class, 'show']);
 });
+
+Route::post('/webhook/whatsapp', FonnteWebhookController::class)
+    ->middleware('throttle:30,1');
 
 Route::prefix('admin')->group(function () {
     Route::post('/login', [AdminAuthController::class, 'login'])->middleware('throttle:6,1');
