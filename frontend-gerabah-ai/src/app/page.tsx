@@ -21,13 +21,25 @@ const starterProducts: CatalogProduct[] = [
   { id: "GD-033", slug: "mangkuk-rona", name: "Mangkuk Rona", category: "Mangkuk saji · Glasir satin", price: 145000, design: { design_code: "GD-033", params_json: { color_hex: "#d2a64e", shape_type: "mangkuk" } } },
 ];
 
-function whatsappLink(productName: string, phone: string, product?: CatalogProduct) {
+function whatsappLink(productName: string, phone: string, product?: CatalogProduct, quantity = 1) {
   const productDetails = product?.slug
     ? `\nSlug produk: ${product.slug}\nHarga katalog: Rp ${Number(product.price).toLocaleString("id-ID")}`
     : "";
-  const message = `Halo, saya ingin membeli ${productName} dari Gerabah Darno.${productDetails}`;
+  const quantityLine = quantity > 1 ? `\nJumlah: ${quantity}` : "";
+  const message = `Halo, saya ingin membeli ${productName} dari Gerabah Darno.${productDetails}${quantityLine}`;
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
+
+function whatsappCommand(command: string, phone: string) {
+  return `https://wa.me/${phone}?text=${encodeURIComponent(command)}`;
+}
+
+const quickChats = [
+  { label: "Katalog & harga", command: "katalog" },
+  { label: "Sisa slot hari ini", command: "slot" },
+  { label: "Kebijakan pengiriman", command: "pengiriman" },
+  { label: "Alamat bengkel", command: "alamat" },
+] as const;
 
 function shapeClass(shape?: string) {
   if (shape === "kendi") return "silhouette-round";
@@ -37,11 +49,23 @@ function shapeClass(shape?: string) {
 
 export default function Home() {
   const [products, setProducts] = useState(starterProducts);
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [whatsappNumber, setWhatsappNumber] = useState(process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "");
   const [shippingPolicy, setShippingPolicy] = useState("Tanpa garansi pecah selama pengiriman.");
   const displayWhatsappNumber = whatsappNumber.startsWith("62")
     ? `0${whatsappNumber.slice(2, 5)} ${whatsappNumber.slice(5, 9)} ${whatsappNumber.slice(9)}`
     : whatsappNumber;
+
+  function quantityOf(product: CatalogProduct) {
+    return quantities[String(product.id)] ?? 1;
+  }
+
+  function changeQuantity(product: CatalogProduct, delta: number) {
+    setQuantities((current) => ({
+      ...current,
+      [String(product.id)]: Math.max(1, Math.min(200, (current[String(product.id)] ?? 1) + delta)),
+    }));
+  }
 
   useEffect(() => {
     fetch("/api/public/catalog", { cache: "no-store" })
@@ -95,21 +119,47 @@ export default function Home() {
 
       <section className="shipping-policy"><span className="shipping-icon"><PackageCheck size={18} /></span><div><p>Perhatian pengiriman</p><strong>{shippingPolicy}</strong></div><span className="shipping-location">Bengkel Kasongan · Yogyakarta</span></section>
 
+      <section className="chat-helper" id="tanya">
+        <div className="chat-helper-copy">
+          <p className="eyebrow">Tanya cepat lewat WhatsApp</p>
+          <strong>Bot bengkel menjawab dari data katalog dan jadwal produksi yang sama dengan dashboard Pak Darno.</strong>
+        </div>
+        <div className="chat-helper-actions">
+          {quickChats.map((chat) => (
+            <a key={chat.command} href={whatsappCommand(chat.command, whatsappNumber)}>
+              {chat.label} <ArrowUpRight size={13} />
+            </a>
+          ))}
+        </div>
+      </section>
+
       <section className="catalog-section" id="koleksi">
         <div className="section-heading"><div><p className="eyebrow">Pilihan bengkel</p><h2>Benda dengan <em>watak.</em></h2></div><a className="text-link catalog-all" href={whatsappLink("katalog Gerabah Darno", whatsappNumber)}>Tanya semua koleksi <ArrowUpRight size={15} /></a></div>
         <div className="product-grid">
-          {products.map((product, index) => (
+          {products.map((product, index) => {
+            const quantity = quantityOf(product);
+            return (
             <article className="product-item" key={product.id}>
-              <a className={`product-visual ${shapeClass(product.design?.params_json?.shape_type)}`} href={whatsappLink(product.name, whatsappNumber, product)} aria-label={`Tanya ${product.name} melalui WhatsApp`}>
+              <a className={`product-visual ${shapeClass(product.design?.params_json?.shape_type)}`} href={whatsappLink(product.name, whatsappNumber, product, quantity)} aria-label={`Tanya ${product.name} melalui WhatsApp`}>
                 <span className="product-number">{product.design?.design_code ?? product.slug}</span>
                 <span className="product-pot" style={{ "--pot-color": product.design?.params_json?.color_hex ?? "#ad563f" } as React.CSSProperties} />
                 <span className="product-view-label">Lihat karya <ArrowUpRight size={14} /></span>
               </a>
               <div className="product-meta"><div><p>{product.category}</p><h3>{product.name}</h3></div><span className="product-price">Rp {Number(product.price).toLocaleString("id-ID")}</span></div>
-              <a className="product-order" href={whatsappLink(product.name, whatsappNumber, product)}>Pesan via WhatsApp <ArrowUpRight size={14} /></a>
+              <div className="product-quantity">
+                <span>Jumlah</span>
+                <div className="quantity-control">
+                  <button type="button" onClick={() => changeQuantity(product, -1)} disabled={quantity <= 1} aria-label={`Kurangi jumlah ${product.name}`}>−</button>
+                  <strong aria-live="polite">{quantity}</strong>
+                  <button type="button" onClick={() => changeQuantity(product, 1)} aria-label={`Tambah jumlah ${product.name}`}>+</button>
+                </div>
+                <small>{quantity > 1 ? `${quantity} unit · bot membagi jadwal tim` : "1 unit"}</small>
+              </div>
+              <a className="product-order" href={whatsappLink(product.name, whatsappNumber, product, quantity)}>Pesan via WhatsApp <ArrowUpRight size={14} /></a>
               <span className="product-index">0{index + 1}</span>
             </article>
-          ))}
+            );
+          })}
         </div>
       </section>
 

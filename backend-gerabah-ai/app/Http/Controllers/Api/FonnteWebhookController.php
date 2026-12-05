@@ -6,9 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Design3d;
 use App\Models\Order;
 use App\Models\Product;
-use App\Models\ProductionCapacity;
 use App\Models\ShopSetting;
+use App\Services\CapacityPlanner;
 use App\Services\DesignGenerationService;
+use App\Services\WorkshopAssistant;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,6 +20,11 @@ use Throwable;
 
 class FonnteWebhookController extends Controller
 {
+    public function __construct(
+        private CapacityPlanner $planner,
+        private WorkshopAssistant $assistant,
+    ) {}
+
     public function __invoke(Request $request): JsonResponse
     {
         $webhookSecret = (string) config('services.fonnte.webhook_secret');
@@ -55,23 +61,44 @@ class FonnteWebhookController extends Controller
             'inboxid' => $payload['inboxid'] ?? null,
         ]);
 
-        if (mb_strtolower($message) === 'tes' || mb_strtolower($message) === 'test') {
-            return $this->sendReply($sender, 'Tes berhasil. Webhook Laravel menerima pesan dan sedang membalas lewat Fonnte.', $payload['inboxid'] ?? null);
+        $inboxId = $payload['inboxid'] ?? null;
+
+        if (in_array(mb_strtolower($message), ['tes', 'test'], true)) {
+            return $this->sendReply($sender, 'Tes berhasil. Webhook Laravel menerima pesan dan sedang membalas lewat Fonnte.', $inboxId);
         }
 
+        // Alur D — perintah ringkas Pak Darno dari WhatsApp.
+        if ($this->assistant->isAdmin($sender)) {
+            $adminReply = $this->assistant->adminReply($message);
+
+            if ($adminReply !== null) {
+                return $this->sendReply($sender, $adminReply, $inboxId);
+            }
+        }
+
+        // Alur B — pesanan yang membawa tautan/kode desain unik.
         if (preg_match('/\b(GD|WA)-[A-Z0-9]{6}\b/i', $message, $matches)) {
             return $this->createPreviewOrder($sender, $message, strtoupper($matches[0]), $payload);
         }
 
+        // Alur A — pesanan dari tombol produk di halaman katalog.
         if (preg_match('/\bslug produk\s*:\s*([a-z0-9][a-z0-9-]*)/i', $message, $matches)) {
             return $this->createProductOrder($sender, $message, strtolower($matches[1]), $payload);
+        }
+
+        // Alur A — tanya katalog, slot, alamat bengkel, kebijakan kirim, dan pembayaran.
+        $customerReply = $this->assistant->customerReply($message);
+
+        if ($customerReply !== null) {
+            return $this->sendReply($sender, $customerReply, $inboxId);
         }
 
         if (! preg_match('/\b(vas|kendi|mangkuk|pot|guci|gerabah)\b/i', $message)) {
             return $this->sendReply(
                 $sender,
-                'Saya bisa membantu membuat desain gerabah 3D. Kirim deskripsi seperti: "Mau bikin vas tinggi 45 cm warna terakota doff motif garis".',
-                $payload['inboxid'] ?? null,
+                "Saya bisa membantu membuat desain gerabah 3D, cek katalog, jadwal slot, dan info bengkel.\n"
+                .'Kirim "menu" untuk melihat semua perintah, atau deskripsi seperti: "Mau bikin vas tinggi 45 cm warna terakota doff motif garis".',
+                $inboxId,
             );
         }
 
@@ -99,9 +126,10 @@ class FonnteWebhookController extends Controller
             $reply = "Desain 3D \"{$design->title}\" berhasil dibuat.\n"
                 .'Estimasi harga: Rp '.number_format((float) $design->estimated_price, 0, ',', '.')."\n"
                 .'Estimasi waktu: '.$design->est_minutes_per_unit." menit\n"
-                .'Lihat desain: '.$previewUrl;
+                .'Lihat desain: '.$previewUrl."\n\n"
+                ."Klik tombol pesan di halaman itu, atau kirim kode {$design->design_code} ke chat ini untuk mencatat pesanan.";
 
-            return $this->sendReply($sender, $reply, $payload['inboxid'] ?? null);
+            return $this->sendReply($sender, $reply, $inboxId);
         } catch (Throwable $exception) {
             report($exception);
             Log::warning('Fonnte design generation failed.', ['exception' => $exception->getMessage()]);
@@ -109,11 +137,14 @@ class FonnteWebhookController extends Controller
             return $this->sendReply(
                 $sender,
                 'Maaf, desain belum berhasil dibuat. Coba kirim deskripsi yang lebih singkat atau coba lagi sebentar.',
-                $payload['inboxid'] ?? null,
+                $inboxId,
             );
         }
     }
 
+    /**
+     * Alur B — pelanggan membawa URL unik desain dari halaman /preview/{code}.
+     */
     private function createPreviewOrder(string $sender, string $message, string $designCode, array $payload): JsonResponse
     {
         $design = Design3d::query()->where('design_code', $designCode)->first();
@@ -126,13 +157,10 @@ class FonnteWebhookController extends Controller
             );
         }
 
-        $quantity = 1;
-        $allocation = $this->allocateCapacity($quantity);
-        $coreAllocation = $allocation['core'];
-        $neighborAllocation = $allocation['neighbor'];
-        $hasCapacity = $allocation['available'];
-        $startDate = $hasCapacity ? today() : null;
-        $workDays = max(1, (int) ceil($design->est_minutes_per_unit / 480));
+        $quantity = $this->quantityFrom($message);
+        $plan = $this->planner->plan($quantity, (int) $design->est_minutes_per_unit);
+        $settings = $this->shopSettings();
+        $warrantyNote = $settings['shipping_warranty_policy'] ?? 'Tanpa garansi pecah selama pengiriman';
 
         $order = Order::query()->create([
             'order_code' => $this->nextOrderCode(),
@@ -140,32 +168,35 @@ class FonnteWebhookController extends Controller
             'customer_phone' => $sender,
             'design_3d_id' => $design->id,
             'quantity' => $quantity,
-            'core_team_units' => $hasCapacity ? $coreAllocation : 0,
-            'neighbor_units' => $hasCapacity ? $neighborAllocation : 0,
-            'start_date' => $startDate,
-            'estimated_finish_date' => $startDate?->copy()->addDays($workDays),
+            'core_team_units' => $plan['core'],
+            'neighbor_units' => $plan['neighbor'],
+            'start_date' => $plan['scheduled'] ? $plan['start_date'] : null,
+            'estimated_finish_date' => $plan['scheduled'] ? $plan['finish_date'] : null,
             'status' => 'pending',
-            'warranty_note' => ShopSetting::query()
-                ->where('key', 'shipping_warranty_policy')
-                ->value('value') ?? 'Tanpa garansi pecah selama pengiriman',
+            'warranty_note' => $warrantyNote,
             'notes' => 'Permintaan WhatsApp dari preview '.$designCode.': '.$message,
         ]);
 
         $previewUrl = rtrim((string) config('services.frontend.url'), '/').'/preview/'.$design->design_code;
         $reply = "Permintaan desain {$design->title} dicatat dengan kode order {$order->order_code} (status: pending).\n"
-            .'Estimasi harga: Rp '.number_format((float) $design->estimated_price, 0, ',', '.')."\n"
-            .'Estimasi waktu pengerjaan: '.$design->est_minutes_per_unit." menit\n";
+            .'Jumlah: '.$quantity." unit\n"
+            .'Estimasi harga: Rp '.number_format((float) $design->estimated_price, 0, ',', '.')." per unit\n"
+            .'Estimasi waktu: '.$design->est_minutes_per_unit." menit/unit\n"
+            .$this->planner->splitNote($plan)."\n";
 
-        $reply .= $hasCapacity
-            ? 'Slot awal: '.$startDate->format('d-m-Y')."\n"
-            : "Slot kapasitas saat ini penuh; Pak Darno akan mengonfirmasi jadwal secara manual.\n";
+        if ($plan['scheduled']) {
+            $reply .= 'Perkiraan selesai: '.$plan['finish_date']->format('d-m-Y')."\n";
+        }
 
-        $reply .= 'Catatan: '.$order->warranty_note."\n"
+        $reply .= 'Catatan: '.$warrantyNote."\n"
             .'Cek desain: '.$previewUrl;
 
         return $this->sendReply($sender, $reply, $payload['inboxid'] ?? null);
     }
 
+    /**
+     * Alur A — pelanggan menekan tombol pesan pada produk katalog.
+     */
     private function createProductOrder(string $sender, string $message, string $productSlug, array $payload): JsonResponse
     {
         $product = Product::query()
@@ -177,19 +208,14 @@ class FonnteWebhookController extends Controller
         if (! $product) {
             return $this->sendReply(
                 $sender,
-                'Produk katalog tidak ditemukan atau sudah tidak aktif. Silakan buka katalog lagi dan kirim pesan dari tombol pesan produk.',
+                'Produk katalog tidak ditemukan atau sudah tidak aktif. Kirim "katalog" untuk melihat daftar terbaru.',
                 $payload['inboxid'] ?? null,
             );
         }
 
-        $quantity = 1;
-        $allocation = $this->allocateCapacity($quantity);
-        $hasCapacity = $allocation['available'];
-        $startDate = $hasCapacity ? today() : null;
-        $workDays = max(1, (int) ceil($product->est_minutes_per_unit / 480));
-        $settings = ShopSetting::query()
-            ->whereIn('key', ['shipping_warranty_policy', 'dp_policy', 'workshop_address'])
-            ->pluck('value', 'key');
+        $quantity = $this->quantityFrom($message);
+        $plan = $this->planner->plan($quantity, (int) $product->est_minutes_per_unit);
+        $settings = $this->shopSettings();
         $warrantyNote = $settings['shipping_warranty_policy'] ?? 'Tanpa garansi pecah selama pengiriman';
 
         $order = Order::query()->create([
@@ -199,22 +225,24 @@ class FonnteWebhookController extends Controller
             'product_id' => $product->id,
             'design_3d_id' => $product->design_3d_id,
             'quantity' => $quantity,
-            'core_team_units' => $hasCapacity ? $allocation['core'] : 0,
-            'neighbor_units' => $hasCapacity ? $allocation['neighbor'] : 0,
-            'start_date' => $startDate,
-            'estimated_finish_date' => $startDate?->copy()->addDays($workDays),
+            'core_team_units' => $plan['core'],
+            'neighbor_units' => $plan['neighbor'],
+            'start_date' => $plan['scheduled'] ? $plan['start_date'] : null,
+            'estimated_finish_date' => $plan['scheduled'] ? $plan['finish_date'] : null,
             'status' => 'pending',
             'warranty_note' => $warrantyNote,
             'notes' => 'Permintaan pembelian dari katalog WhatsApp ('.$product->slug.'): '.$message,
         ]);
 
         $reply = "Permintaan {$product->name} dicatat dengan kode order {$order->order_code} (status: pending).\n"
-            .'Harga terbaru: Rp '.number_format((float) $product->price, 0, ',', '.')."\n"
-            .'Estimasi waktu produksi: '.$product->est_minutes_per_unit." menit\n";
+            .'Jumlah: '.$quantity." unit\n"
+            .'Harga terbaru: Rp '.number_format((float) $product->price, 0, ',', '.')." per unit\n"
+            .'Estimasi waktu produksi: '.$product->est_minutes_per_unit." menit/unit\n"
+            .$this->planner->splitNote($plan)."\n";
 
-        $reply .= $hasCapacity
-            ? 'Alokasi awal: tim inti '.$allocation['core'].', perajin tetangga '.$allocation['neighbor'].'. Slot mulai '.$startDate->format('d-m-Y').".\n"
-            : "Slot kapasitas saat ini penuh; Pak Darno akan mengonfirmasi jadwal secara manual.\n";
+        if ($plan['scheduled']) {
+            $reply .= 'Perkiraan selesai: '.$plan['finish_date']->format('d-m-Y')."\n";
+        }
 
         if (! empty($settings['dp_policy'])) {
             $reply .= 'Pembayaran: '.$settings['dp_policy']."\n";
@@ -234,33 +262,31 @@ class FonnteWebhookController extends Controller
         return $this->sendReply($sender, $reply, $payload['inboxid'] ?? null);
     }
 
-    private function allocateCapacity(int $quantity): array
+    /**
+     * Ambil jumlah unit dari pesan pelanggan, mis. "jumlah: 12" atau "12 buah".
+     */
+    private function quantityFrom(string $message): int
     {
-        $coreCapacity = 0;
-        $neighborCapacity = 0;
-
-        foreach (ProductionCapacity::query()->where('is_active', true)->get() as $capacity) {
-            if ($capacity->group_code === 'neighbor_network') {
-                $neighborCapacity += $capacity->daily_capacity_units;
-            } else {
-                $coreCapacity += $capacity->daily_capacity_units;
-            }
+        if (preg_match('/\b(?:jumlah|qty|quantity)\s*[:=]?\s*(\d{1,4})\b/i', $message, $matches)) {
+            return max(1, min(1000, (int) $matches[1]));
         }
 
-        $activeOrders = Order::query()
-            ->whereIn('status', ['pending', 'in_progress'])
-            ->whereDate('start_date', '<=', today())
-            ->whereDate('estimated_finish_date', '>=', today());
-        $coreAvailable = max(0, $coreCapacity - (clone $activeOrders)->sum('core_team_units'));
-        $neighborAvailable = max(0, $neighborCapacity - (clone $activeOrders)->sum('neighbor_units'));
-        $core = min($quantity, $coreAvailable);
-        $neighbor = min($quantity - $core, $neighborAvailable);
+        if (preg_match('/\b(\d{1,4})\s*(?:unit|buah|pcs|biji)\b/i', $message, $matches)) {
+            return max(1, min(1000, (int) $matches[1]));
+        }
 
-        return [
-            'core' => $core,
-            'neighbor' => $neighbor,
-            'available' => $core + $neighbor === $quantity,
-        ];
+        return 1;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function shopSettings(): array
+    {
+        return ShopSetting::query()
+            ->whereIn('key', ['shipping_warranty_policy', 'dp_policy', 'workshop_address'])
+            ->pluck('value', 'key')
+            ->all();
     }
 
     private function nextOrderCode(): string
