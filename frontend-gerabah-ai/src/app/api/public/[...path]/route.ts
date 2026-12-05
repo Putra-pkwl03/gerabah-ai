@@ -8,10 +8,19 @@ async function forward(request: NextRequest, context: RouteContext) {
   const url = `${backendApiUrl}/public/${path.map(encodeURIComponent).join("/")}${request.nextUrl.search}`;
 
   try {
+    const isMultipart = request.headers.get("content-type")?.includes("multipart/form-data") ?? false;
+    const body = request.method === "GET"
+      ? undefined
+      : isMultipart
+        ? await request.formData()
+        : await request.text();
     const upstream = await fetch(url, {
       method: request.method,
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: request.method === "GET" ? undefined : await request.text(),
+      headers: {
+        Accept: "application/json",
+        ...(isMultipart ? {} : { "Content-Type": "application/json" }),
+      },
+      body,
       cache: "no-store",
     });
     return new NextResponse(await upstream.arrayBuffer(), {

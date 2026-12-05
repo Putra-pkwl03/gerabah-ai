@@ -42,12 +42,14 @@ class DesignController extends Controller
             'provider' => $source === 'owner_studio'
                 ? ['sometimes', 'required', 'in:gemini,groq']
                 : ['prohibited'],
-            'shape_type' => ['nullable', 'in:vas,kendi,mangkuk,pot'],
+            'shape_type' => ['nullable', 'in:vas,kendi,mangkuk,pot,piring'],
             'height_cm' => ['nullable', 'numeric', 'min:5', 'max:200'],
             'diameter_cm' => ['nullable', 'numeric', 'min:4', 'max:150'],
             'color_hex' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
             'base_design_code' => ['sometimes', 'required', 'string', 'max:24'],
+            'reference_image' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
+        $referenceImage = $request->file('reference_image');
         $provider = $source === 'web_customer' ? 'gemini' : ($input['provider'] ?? 'gemini');
         $providerLabel = $provider === 'groq' ? 'Groq' : 'Gemini';
         $currentDesign = isset($input['base_design_code'])
@@ -55,8 +57,8 @@ class DesignController extends Controller
             : null;
         $overrides = array_filter([
             'shape_type' => $input['shape_type'] ?? null,
-            'height_cm' => $input['height_cm'] ?? null,
-            'diameter_cm' => $input['diameter_cm'] ?? null,
+            'height_cm' => isset($input['height_cm']) ? (float) $input['height_cm'] : null,
+            'diameter_cm' => isset($input['diameter_cm']) ? (float) $input['diameter_cm'] : null,
             'color_hex' => $input['color_hex'] ?? null,
         ], fn ($value) => $value !== null);
         $generationPrompt = $input['prompt_text'];
@@ -71,9 +73,9 @@ class DesignController extends Controller
 
         try {
             try {
-                $generated = $generator->generate($generationPrompt, $provider, $currentDesign?->params_json);
+                $generated = $generator->generate($generationPrompt, $provider, $currentDesign?->params_json, $referenceImage);
             } catch (ConnectionException|RequestException|RuntimeException|ValidationException $exception) {
-                if ($source !== 'web_customer') {
+                if ($source !== 'web_customer' || $referenceImage !== null) {
                     throw $exception;
                 }
 
@@ -95,24 +97,30 @@ class DesignController extends Controller
 
             if ($exception instanceof RequestException && $exception->response->status() === 429) {
                 return response()->json([
-                    'message' => $usedAutomaticFallback
+                    'message' => $referenceImage !== null
+                        ? 'Layanan AI sedang membatasi permintaan gambar. Tunggu sebentar lalu coba lagi.'
+                        : ($usedAutomaticFallback
                         ? 'Layanan AI utama dan cadangannya belum dapat menerima permintaan. Tunggu sebentar lalu coba lagi.'
-                        : "Batas permintaan {$providerLabel} tercapai. Tunggu sebentar atau pilih provider lain.",
+                        : "Batas permintaan {$providerLabel} tercapai. Tunggu sebentar atau pilih provider lain."),
                 ], 429);
             }
 
             if ($exception instanceof RequestException && $exception->response->status() === 503) {
                 return response()->json([
-                    'message' => $usedAutomaticFallback
+                    'message' => $referenceImage !== null
+                        ? 'Layanan AI gambar sedang sibuk. Coba lagi sebentar lagi.'
+                        : ($usedAutomaticFallback
                         ? 'Layanan AI utama dan cadangannya sedang sibuk. Coba generate lagi sebentar lagi.'
-                        : "Model {$providerLabel} sedang sibuk. Coba generate lagi sebentar lagi.",
+                        : "Model {$providerLabel} sedang sibuk. Coba generate lagi sebentar lagi."),
                 ], 503);
             }
 
             return response()->json([
-                'message' => $usedAutomaticFallback
+                'message' => $referenceImage !== null
+                    ? 'AI belum berhasil menganalisis gambar referensi. Coba gambar lain atau generate ulang.'
+                    : ($usedAutomaticFallback
                     ? 'Generator AI utama dan cadangannya belum berhasil menyelesaikan desain. Coba lagi atau sederhanakan prompt.'
-                    : "Generator {$providerLabel} belum berhasil menyelesaikan desain. Periksa konfigurasi atau coba prompt yang lebih sederhana.",
+                    : "Generator {$providerLabel} belum berhasil menyelesaikan desain. Periksa konfigurasi atau coba prompt yang lebih sederhana."),
             ], 503);
         }
 

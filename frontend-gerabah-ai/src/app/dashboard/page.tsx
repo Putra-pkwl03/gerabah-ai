@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, CalendarDays, Check, ChevronDown, ClipboardList, LayoutDashboard, LogOut, MapPin, MessageCircle, PackageCheck, Palette, Save, Settings2, ShieldCheck, Sparkles, Store, WalletCards, type LucideIcon } from "lucide-react";
+import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, CalendarDays, Check, ChevronDown, ClipboardList, LayoutDashboard, LogOut, MapPin, MessageCircle, PackageCheck, Palette, Save, Settings2, ShieldCheck, Sparkles, Store, type LucideIcon } from "lucide-react";
 import PotteryViewer from "@/components/pottery-viewer";
 import { confirmAction, showError, showSuccess } from "@/lib/alerts";
 import { adminApi } from "@/lib/admin-api";
@@ -55,23 +55,32 @@ function reportDashboardError(reason: unknown, fallback: string) {
 function designShape(design?: Design | Product["design"]) {
   const shape = design?.params_json?.shape_type;
   if (shape === "kendi") return "silhouette-round";
-  if (shape === "mangkuk") return "silhouette-bowl";
+  if (shape === "mangkuk" || shape === "piring") return "silhouette-bowl";
   return "silhouette-tall";
 }
 
 function PageHeading({ section, onNewOrder }: { section: DashboardSection; onNewOrder: () => void }) {
-  const titles: Record<DashboardSection, string> = {
-    overview: "Selamat datang, Pak Darno",
+  const titles: Record<Exclude<DashboardSection, "overview">, string> = {
     studio: "Studio ide 3D",
     gallery: "Galeri desain",
     orders: "Pesanan & jadwal",
     settings: "Aturan bengkel",
   };
+  if (section === "overview") {
+    return <section className="dash-hero" aria-labelledby="dash-hero-title">
+      <div className="dash-hero-copy">
+        <h1 id="dash-hero-title">Selamat pagi,<br />Pak Darno</h1>
+        <p>Semangat berkarya, karya Anda berharga!</p>
+        <span className="dash-hero-rule" aria-hidden="true" />
+        <button className="dash-hero-action" type="button" onClick={onNewOrder}><ClipboardList size={13} aria-hidden="true" /> Catat pesanan <ArrowRight size={12} aria-hidden="true" /></button>
+      </div>
+      <div className="dash-hero-art" aria-hidden="true" />
+    </section>;
+  }
   return <div className="dash-page-heading">
     <div className="dash-heading-copy">
       <h1>{titles[section]}</h1>
     </div>
-    {section === "overview" && <button className="button button-dark" type="button" onClick={onNewOrder}><ClipboardList size={14} /> Catat pesanan <ArrowRight size={14} /></button>}
   </div>;
 }
 
@@ -123,11 +132,11 @@ function Overview({ data, onOpenOrders, onSaveCapacity }: { data: OverviewData; 
   const utilization = capacityTotal ? Math.min(100, Math.round((usedTotal / capacityTotal) * 100)) : 0;
   return <>
     <div className="metric-grid">
-      <article className="metric-card"><div className="metric-label"><span>Pesanan aktif</span><span className="metric-icon"><ClipboardList size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.active_orders.toString().padStart(2, "0")} <small>pesanan</small></div><div className="metric-trend">Pesanan yang masih berjalan</div></article>
-      <article className="metric-card"><div className="metric-label"><span>Unit dalam proses</span><span className="metric-icon"><Boxes size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.units_in_progress} <small>unit</small></div><div className="metric-trend">Tim inti & perajin tetangga</div></article>
-      <article className="metric-card"><div className="metric-label"><span>Kapasitas hari ini</span><span className="metric-icon"><LayoutDashboard size={16} aria-hidden="true" /></span></div><div className="metric-value">{utilization}<small>% terpakai</small></div><div className="metric-trend">{usedTotal} dari {capacityTotal} unit</div></article>
-      <article className="metric-card"><div className="metric-label"><span>Desain tersimpan</span><span className="metric-icon"><Palette size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.saved_designs} <small>desain</small></div><div className="metric-trend">{data.metrics.active_products} produk aktif</div></article>
-      <article className="metric-card"><div className="metric-label"><span>Perlu dicek bayar</span><span className="metric-icon"><WalletCards size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.awaiting_payment ?? 0} <small>bukti</small></div><div className="metric-trend">{data.metrics.waiting_dp ?? 0} pesanan menunggu DP</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Pesanan aktif</span></div><div className="metric-value">{data.metrics.active_orders.toString().padStart(2, "0")} <small>pesanan</small></div><div className="metric-trend">Pesanan yang masih berjalan</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Unit dalam proses</span></div><div className="metric-value">{data.metrics.units_in_progress} <small>unit</small></div><div className="metric-trend">Tim inti & perajin tetangga</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Kapasitas hari ini</span></div><div className="metric-value">{utilization}<small>% terpakai</small></div><div className="metric-trend">{usedTotal} dari {capacityTotal} unit</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Desain tersimpan</span></div><div className="metric-value">{data.metrics.saved_designs} <small>desain</small></div><div className="metric-trend">{data.metrics.active_products} produk aktif</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Perlu dicek bayar</span></div><div className="metric-value">{data.metrics.awaiting_payment ?? 0} <small>bukti</small></div><div className="metric-trend">{data.metrics.waiting_dp ?? 0} pesanan menunggu DP</div></article>
     </div>
     <div className="dashboard-columns">
       <section className="dash-panel">
@@ -543,11 +552,13 @@ export default function DashboardPage() {
     <aside className="dash-sidebar">
       <Link className="dash-brand" href="/" aria-label="Kembali ke Gerabah Darno"><Image className="dash-brand-logo" src="/logo-putih.png" alt="" aria-hidden="true" width={42} height={42} /><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link>
       <nav className="dash-nav" aria-label="Menu dashboard">{navItems.map((item) => { const Icon = item.icon; return <button aria-current={section === item.id ? "page" : undefined} className={section === item.id ? "active" : ""} key={item.id} onClick={() => navigateToSection(item.id)} type="button"><Icon size={15} strokeWidth={1.8} /><span>{item.label}</span></button>; })}</nav>
+      <div className="dash-sidebar-illustration" aria-hidden="true" />
       <div className="dash-sidebar-bottom"><div className="dash-operator"><span className="operator-avatar">PD</span><span><strong>Pak Darno</strong><small>Pemilik bengkel</small></span></div></div>
     </aside>
     <section className="dash-main">
       <header className="dash-topbar"><div className="dash-breadcrumb"><span>Ruang Admin</span><ArrowRight size={12} /><strong>{activeLabel}</strong></div><div className="dash-top-actions"><span className="status-pill"><i /> Bengkel buka</span><Link className="dash-back-link" href="/"><ArrowLeft size={13} /> Lihat landing page</Link><button className="logout-button" type="button" onClick={() => void logout()} aria-label="Keluar"><LogOut size={14} /></button></div></header>
-      <div className="dash-content"><PageHeading section={section} onNewOrder={() => navigateToSection("orders")} />{error && <p className="login-error" role="alert">{error}</p>}{loading && <p className="dash-loading">Memuat data bengkel...</p>}{!loading && !error && section === "overview" && <Overview data={overview} onOpenOrders={() => navigateToSection("orders")} onSaveCapacity={saveCapacity} />}{!loading && !error && section === "studio" && <><Studio products={products} onReload={reloadCurrentSection} /><ProductManager products={products} onReload={reloadCurrentSection} /></>}{!loading && !error && section === "gallery" && <Gallery designs={designs} />}{!loading && !error && section === "orders" && <Orders orders={orders} products={products} onReload={reloadCurrentSection} />}{!loading && !error && section === "settings" && <Settings settings={settings} onSave={saveSettings} />}<div className="dashboard-footnote"><span>GERABAH DARNO · KASONGAN</span><span>Ruang kerja <ArrowDownRight size={11} /></span></div></div>
+      {section === "overview" && <PageHeading section={section} onNewOrder={() => navigateToSection("orders")} />}
+      <div className={`dash-content${section === "overview" ? " dash-content-overview" : ""}`}>{section !== "overview" && <PageHeading section={section} onNewOrder={() => navigateToSection("orders")} />}{error && <p className="login-error" role="alert">{error}</p>}{loading && <p className="dash-loading">Memuat data bengkel...</p>}{!loading && !error && section === "overview" && <Overview data={overview} onOpenOrders={() => navigateToSection("orders")} onSaveCapacity={saveCapacity} />}{!loading && !error && section === "studio" && <><Studio products={products} onReload={reloadCurrentSection} /><ProductManager products={products} onReload={reloadCurrentSection} /></>}{!loading && !error && section === "gallery" && <Gallery designs={designs} />}{!loading && !error && section === "orders" && <Orders orders={orders} products={products} onReload={reloadCurrentSection} />}{!loading && !error && section === "settings" && <Settings settings={settings} onSave={saveSettings} />}<div className="dashboard-footnote"><span>GERABAH DARNO · KASONGAN</span><span>Ruang kerja <ArrowDownRight size={11} /></span></div></div>
     </section>
   </main>;
 }

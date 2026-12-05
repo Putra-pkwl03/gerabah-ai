@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Design3d;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -61,6 +62,147 @@ class DesignRevisionTest extends TestCase
                 && str_contains($text, 'Ubah vas ini menjadi mangkuk biru')
                 && str_contains($text, 'preserve every existing detail');
         });
+    }
+
+    public function test_customer_can_generate_a_plate_with_a_lid_and_sized_handles(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-key',
+            'services.gemini.model' => 'test-model',
+        ]);
+
+        $parameters = $this->designParameters();
+        $parameters['shape_type'] = 'piring';
+        $parameters['height_cm'] = 6;
+        $parameters['diameter_cm'] = 30;
+        $parameters['has_lid'] = true;
+        $parameters['lid_style'] = 'dome';
+        $parameters['lid_height_ratio'] = 0.18;
+        $parameters['lid_knob_ratio'] = 0.08;
+        $parameters['handle_count'] = 2;
+        $parameters['handle_top_ratio'] = 0.92;
+        $parameters['handle_bottom_ratio'] = 0.78;
+        $parameters['handle_protrusion_ratio'] = 0.2;
+        $parameters['handle_thickness_ratio'] = 0.045;
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode($parameters)]]],
+                ]],
+            ]),
+        ]);
+
+        $this->postJson('/api/public/designs/generate', [
+            'prompt_text' => 'Buat piring saji ceper dengan tutup kubah dan gagang kecil',
+            'shape_type' => 'piring',
+            'height_cm' => 6,
+            'diameter_cm' => 30,
+        ])->assertCreated()
+            ->assertJsonPath('data.params_json.shape_type', 'piring')
+            ->assertJsonPath('data.params_json.has_lid', true)
+            ->assertJsonPath('data.params_json.lid_style', 'dome')
+            ->assertJsonPath('data.params_json.handle_count', 2)
+            ->assertJsonPath('data.params_json.handle_top_ratio', 0.92)
+            ->assertJsonPath('data.params_json.handle_bottom_ratio', 0.78);
+    }
+
+    public function test_customer_reference_image_is_sent_to_gemini_for_visual_analysis(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-key',
+            'services.gemini.model' => 'test-model',
+        ]);
+
+        $parameters = $this->designParameters();
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode($parameters)]]],
+                ]],
+            ]),
+        ]);
+
+        $this->post('/api/public/designs/generate', [
+            'prompt_text' => 'Buat vas mengikuti bentuk gambar ini',
+            'reference_image' => UploadedFile::fake()->image('vas.png'),
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $parts = data_get($request->data(), 'contents.0.parts', []);
+            $image = data_get($parts, '1.inline_data');
+
+            return str_contains(data_get($parts, '0.text', ''), 'Analyze the attached reference image')
+                && data_get($image, 'mime_type') === 'image/png'
+                && is_string(data_get($image, 'data'))
+                && base64_decode($image['data'], true) !== false;
+        });
+    }
+
+    public function test_customer_reference_image_rejects_unsupported_types(): void
+    {
+        Http::fake();
+
+        $this->post('/api/public/designs/generate', [
+            'prompt_text' => 'Buat vas mengikuti gambar referensi ini',
+            'reference_image' => UploadedFile::fake()->create('referensi.gif', 20, 'image/gif'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()
+            ->assertJsonValidationErrors('reference_image');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_reference_image_is_not_dropped_to_the_text_only_fallback(): void
+    {
+        config([
+            'services.gemini.api_key' => 'gemini-test-key',
+            'services.gemini.model' => 'gemini-test-model',
+            'services.groq.api_key' => 'groq-test-key',
+            'services.groq.model' => 'groq-test-model',
+        ]);
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response(['error' => ['message' => 'busy']], 429),
+            'https://api.groq.com/openai/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => json_encode($this->designParameters())]]],
+            ]),
+        ]);
+
+        $this->post('/api/public/designs/generate', [
+            'prompt_text' => 'Buat vas mengikuti gambar referensi ini',
+            'reference_image' => UploadedFile::fake()->image('referensi.png'),
+        ], ['Accept' => 'application/json'])->assertStatus(429)
+            ->assertJsonPath('message', 'Layanan AI sedang membatasi permintaan gambar. Tunggu sebentar lalu coba lagi.');
+
+        Http::assertSentCount(1);
+    }
+
+    public function test_generation_rejects_handles_with_reversed_attachment_heights(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-key',
+            'services.gemini.model' => 'test-model',
+        ]);
+
+        $parameters = $this->designParameters();
+        $parameters['handle_count'] = 1;
+        $parameters['handle_top_ratio'] = 0.35;
+        $parameters['handle_bottom_ratio'] = 0.8;
+        $invalidResponse = [
+            'candidates' => [[
+                'content' => ['parts' => [['text' => json_encode($parameters)]]],
+            ]],
+        ];
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response($invalidResponse),
+            'https://api.groq.com/openai/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => json_encode($parameters)]]],
+            ]),
+        ]);
+
+        $this->postJson('/api/public/designs/generate', [
+            'prompt_text' => 'Buat kendi dengan satu gagang besar',
+        ])->assertUnprocessable()
+            ->assertJsonPath('message', 'AI mengembalikan parameter yang belum lengkap. Coba generate ulang atau sederhanakan prompt.')
+            ->assertJsonPath('fields.0', 'handle_top_ratio');
     }
 
     public function test_customer_generation_falls_back_to_groq_when_gemini_is_rate_limited(): void

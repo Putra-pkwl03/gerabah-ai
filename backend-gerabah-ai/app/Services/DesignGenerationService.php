@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\Client\Response;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
 use RuntimeException;
@@ -10,10 +11,10 @@ use RuntimeException;
 class DesignGenerationService
 {
     private const SYSTEM_PROMPT = <<<'PROMPT'
-You are a senior ceramic product designer for a real hand-thrown pottery workshop in Kasongan, Indonesia. Turn the customer's brief into a manufacturable, visually refined vessel. Return exactly one JSON object matching the supplied schema. Write title and craft_notes in Bahasa Indonesia. Never invent impossible floating parts. profile_points must contain 8 to 12 ordered cross-section points from foot (height_ratio 0) to rim (height_ratio 1); radius_ratio is relative to the vessel's widest radius and must be positive. Shape, rim, foot, texture and motif fields must describe the same coherent object. Give a tasteful contemporary design with clearly readable silhouette, realistic proportions, and practical construction notes. Keep prices and labor estimates realistic for hand-made pottery in Indonesian Rupiah and minutes. When current design parameters are provided, treat the customer's brief as a revision: preserve every existing detail the customer did not ask to change, and update all fields needed to make the requested change visible in the 3D model.
+You are a senior ceramic product designer for a real hand-thrown pottery workshop in Kasongan, Indonesia. Turn the customer's brief into a manufacturable, visually refined vessel. Return exactly one JSON object matching the supplied schema. Write title and craft_notes in Bahasa Indonesia. Never invent impossible floating parts. profile_points must contain 8 to 12 ordered cross-section points from foot (height_ratio 0) to rim (height_ratio 1); radius_ratio is relative to the vessel's widest radius and must be positive. Use shape_type piring for shallow, wide plates and make the profile reflect the requested height-to-diameter proportion. Set has_lid only when a fitted lid is requested; choose its style and proportions to match the rim. Handle top and bottom ratios are normalized heights, with the top above the bottom; protrusion and thickness are fractions of the vessel radius. Shape, rim, foot, lid, handle, texture and motif fields must describe the same coherent object. Give a tasteful contemporary design with clearly readable silhouette, realistic proportions, and practical construction notes. Keep prices and labor estimates realistic for hand-made pottery in Indonesian Rupiah and minutes. When current design parameters are provided, treat the customer's brief as a revision: preserve every existing detail the customer did not ask to change, and update all fields needed to make the requested change visible in the 3D model.
 PROMPT;
 
-    public function generate(string $prompt, string $provider, ?array $currentParameters = null): array
+    public function generate(string $prompt, string $provider, ?array $currentParameters = null, ?UploadedFile $referenceImage = null): array
     {
         $providerConfig = config("services.{$provider}");
         $apiKey = data_get($providerConfig, 'api_key');
@@ -27,6 +28,10 @@ PROMPT;
             throw new RuntimeException("Model provider {$provider} belum dikonfigurasi.");
         }
 
+        if ($referenceImage !== null && $provider !== 'gemini') {
+            throw new RuntimeException("Provider {$provider} tidak mendukung gambar referensi.");
+        }
+
         if ($currentParameters !== null) {
             $currentDesign = json_encode($currentParameters, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $prompt = "Current design parameters (JSON):\n{$currentDesign}\n\n"
@@ -35,7 +40,7 @@ PROMPT;
         }
 
         $response = $provider === 'gemini'
-            ? $this->requestGemini($apiKey, $model, $prompt)
+            ? $this->requestGemini($apiKey, $model, $prompt, $referenceImage)
             : $this->requestGroq($apiKey, $model, $prompt);
 
         $response->throw();
@@ -59,17 +64,28 @@ PROMPT;
         ];
     }
 
-    private function requestGemini(string $apiKey, string $model, string $prompt): Response
+    private function requestGemini(string $apiKey, string $model, string $prompt, ?UploadedFile $referenceImage = null): Response
     {
         $text = self::SYSTEM_PROMPT
             ."\n\nCustomer brief: {$prompt}"
-            ."\n\nGeometric ranges: height 10-100 cm, diameter 8-60 cm, ratios 0.2-1.6. profile_points must contain 8-12 objects with increasing height_ratio from 0 to 1 and radius_ratio from 0.05 to 1.0.";
+            ."\n\nGeometric ranges: height 5-200 cm, diameter 4-150 cm, profile ratios 0.025-1.1. profile_points must contain 8-12 objects with increasing height_ratio from 0 to 1. For handles, keep handle_top_ratio greater than handle_bottom_ratio. lid_height_ratio is a fraction of body height; handle_protrusion_ratio and handle_thickness_ratio are fractions of the body's widest radius.";
+        $parts = [['text' => $text]];
+
+        if ($referenceImage !== null) {
+            $parts[0]['text'] .= "\n\nAnalyze the attached reference image for visible shape, proportions, colors, and surface motifs. Use the written dimensions and instructions as authoritative. Do not assume unseen details; make a practical pottery design consistent with the visible reference.";
+            $parts[] = [
+                'inline_data' => [
+                    'mime_type' => $referenceImage->getMimeType(),
+                    'data' => base64_encode($referenceImage->getContent()),
+                ],
+            ];
+        }
 
         return $this->withRetries(fn () => Http::timeout(60)
             ->withHeaders(['x-goog-api-key' => $apiKey])
             ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
                 'contents' => [
-                    ['role' => 'user', 'parts' => [['text' => $text]]],
+                    ['role' => 'user', 'parts' => $parts],
                 ],
                 'generationConfig' => [
                     'responseMimeType' => 'application/json',
@@ -114,9 +130,9 @@ PROMPT;
     private function validateParameters(array $decoded): array
     {
         $decoded = $this->normaliseParameters($decoded);
-        $validated = Validator::make($decoded, [
+        $validator = Validator::make($decoded, [
             'title' => ['required', 'string', 'max:120'],
-            'shape_type' => ['required', 'in:vas,kendi,mangkuk,pot'],
+            'shape_type' => ['required', 'in:vas,kendi,mangkuk,pot,piring'],
             'height_cm' => ['required', 'numeric', 'min:5', 'max:200'],
             'diameter_cm' => ['required', 'numeric', 'min:4', 'max:150'],
             'neck_ratio' => ['required', 'numeric', 'min:0.15', 'max:1.2'],
@@ -133,6 +149,14 @@ PROMPT;
             'rim_style' => ['required', 'in:plain,flared,rolled,sharp'],
             'foot_style' => ['required', 'in:flat,ring,pedestal'],
             'handle_count' => ['required', 'integer', 'min:0', 'max:2'],
+            'handle_top_ratio' => ['required', 'numeric', 'min:0', 'max:1'],
+            'handle_bottom_ratio' => ['required', 'numeric', 'min:0', 'max:1'],
+            'handle_protrusion_ratio' => ['required', 'numeric', 'min:0.05', 'max:0.8'],
+            'handle_thickness_ratio' => ['required', 'numeric', 'min:0.01', 'max:0.15'],
+            'has_lid' => ['required', 'boolean'],
+            'lid_style' => ['required', 'in:flat,dome,stepped'],
+            'lid_height_ratio' => ['required', 'numeric', 'min:0.03', 'max:0.4'],
+            'lid_knob_ratio' => ['required', 'numeric', 'min:0', 'max:0.25'],
             'spout_ratio' => ['required', 'numeric', 'min:0', 'max:0.8'],
             'detail_level' => ['required', 'integer', 'min:1', 'max:5'],
             'estimated_minutes_per_unit' => ['required', 'integer', 'min:10', 'max:1440'],
@@ -141,7 +165,14 @@ PROMPT;
             'profile_points' => ['required', 'array', 'min:8', 'max:12'],
             'profile_points.*.height_ratio' => ['required', 'numeric', 'min:0', 'max:1'],
             'profile_points.*.radius_ratio' => ['required', 'numeric', 'min:0.025', 'max:1.1'],
-        ])->validate();
+        ]);
+        $validator->after(function ($validator) use ($decoded): void {
+            if (($decoded['handle_count'] ?? 0) > 0
+                && ($decoded['handle_top_ratio'] ?? 0) <= ($decoded['handle_bottom_ratio'] ?? 0)) {
+                $validator->errors()->add('handle_top_ratio', 'Titik atas gagang harus lebih tinggi dari titik bawah.');
+            }
+        });
+        $validated = $validator->validate();
 
         usort($validated['profile_points'], fn (array $left, array $right) => $left['height_ratio'] <=> $right['height_ratio']);
         $validated['profile_points'][0]['height_ratio'] = 0;
@@ -152,6 +183,17 @@ PROMPT;
 
     private function normaliseParameters(array $parameters): array
     {
+        $parameters += [
+            'has_lid' => false,
+            'lid_style' => 'dome',
+            'lid_height_ratio' => 0.18,
+            'lid_knob_ratio' => 0.08,
+            'handle_top_ratio' => 0.82,
+            'handle_bottom_ratio' => 0.42,
+            'handle_protrusion_ratio' => 0.18,
+            'handle_thickness_ratio' => 0.045,
+        ];
+
         if (isset($parameters['title']) && is_string($parameters['title'])) {
             $parameters['title'] = mb_substr(trim($parameters['title']), 0, 120);
         }
@@ -165,6 +207,9 @@ PROMPT;
             'base_ratio' => [0.2, 0.95], 'shoulder_ratio' => [0.3, 1.25],
             'foot_height_ratio' => [0.02, 0.3], 'rim_flare_ratio' => [0.7, 1.7],
             'wall_thickness_ratio' => [0.015, 0.12], 'spout_ratio' => [0, 0.8],
+            'handle_top_ratio' => [0, 1], 'handle_bottom_ratio' => [0, 1],
+            'handle_protrusion_ratio' => [0.05, 0.8], 'handle_thickness_ratio' => [0.01, 0.15],
+            'lid_height_ratio' => [0.03, 0.4], 'lid_knob_ratio' => [0, 0.25],
             'estimated_minutes_per_unit' => [10, 1440], 'estimated_price_idr' => [10000, 100000000],
             'detail_level' => [1, 5], 'handle_count' => [0, 2],
         ];
@@ -179,14 +224,15 @@ PROMPT;
         }
 
         $enums = [
-            'shape_type' => ['vas', 'kendi', 'mangkuk', 'pot'],
+            'shape_type' => ['vas', 'kendi', 'mangkuk', 'pot', 'piring'],
             'finish' => ['matte', 'satin', 'gloss', 'speckled'],
             'motif' => ['none', 'vertical_ribs', 'horizontal_grooves', 'spiral_groove', 'carved_waves'],
             'surface_texture' => ['smooth', 'ribbed', 'hammered', 'speckled'],
             'rim_style' => ['plain', 'flared', 'rolled', 'sharp'],
             'foot_style' => ['flat', 'ring', 'pedestal'],
+            'lid_style' => ['flat', 'dome', 'stepped'],
         ];
-        $defaults = ['shape_type' => 'vas', 'finish' => 'satin', 'motif' => 'none', 'surface_texture' => 'smooth', 'rim_style' => 'plain', 'foot_style' => 'flat'];
+        $defaults = ['shape_type' => 'vas', 'finish' => 'satin', 'motif' => 'none', 'surface_texture' => 'smooth', 'rim_style' => 'plain', 'foot_style' => 'flat', 'lid_style' => 'dome'];
         foreach ($enums as $key => $allowed) {
             if (! in_array($parameters[$key] ?? null, $allowed, true)) {
                 $parameters[$key] = $defaults[$key];
@@ -248,7 +294,7 @@ PROMPT;
             'type' => 'object',
             'properties' => [
                 'title' => ['type' => 'string'],
-                'shape_type' => ['type' => 'string', 'enum' => ['vas', 'kendi', 'mangkuk', 'pot']],
+                'shape_type' => ['type' => 'string', 'enum' => ['vas', 'kendi', 'mangkuk', 'pot', 'piring']],
                 'height_cm' => ['type' => 'number'], 'diameter_cm' => ['type' => 'number'],
                 'neck_ratio' => ['type' => 'number'], 'belly_ratio' => ['type' => 'number'],
                 'base_ratio' => ['type' => 'number'], 'shoulder_ratio' => ['type' => 'number'],
@@ -259,7 +305,12 @@ PROMPT;
                 'surface_texture' => ['type' => 'string', 'enum' => ['smooth', 'ribbed', 'hammered', 'speckled']],
                 'rim_style' => ['type' => 'string', 'enum' => ['plain', 'flared', 'rolled', 'sharp']],
                 'foot_style' => ['type' => 'string', 'enum' => ['flat', 'ring', 'pedestal']],
+                'has_lid' => ['type' => 'boolean'],
+                'lid_style' => ['type' => 'string', 'enum' => ['flat', 'dome', 'stepped']],
+                'lid_height_ratio' => ['type' => 'number'], 'lid_knob_ratio' => ['type' => 'number'],
                 'handle_count' => ['type' => 'integer'], 'spout_ratio' => ['type' => 'number'],
+                'handle_top_ratio' => ['type' => 'number'], 'handle_bottom_ratio' => ['type' => 'number'],
+                'handle_protrusion_ratio' => ['type' => 'number'], 'handle_thickness_ratio' => ['type' => 'number'],
                 'detail_level' => ['type' => 'integer'],
                 'estimated_minutes_per_unit' => ['type' => 'integer'],
                 'estimated_price_idr' => ['type' => 'integer'], 'craft_notes' => ['type' => 'string'],
@@ -269,7 +320,9 @@ PROMPT;
                 'title', 'shape_type', 'height_cm', 'diameter_cm', 'neck_ratio', 'belly_ratio',
                 'base_ratio', 'shoulder_ratio', 'foot_height_ratio', 'rim_flare_ratio',
                 'wall_thickness_ratio', 'color_hex', 'finish', 'motif', 'surface_texture',
-                'rim_style', 'foot_style', 'handle_count', 'spout_ratio', 'detail_level',
+                'rim_style', 'foot_style', 'has_lid', 'lid_style', 'lid_height_ratio', 'lid_knob_ratio',
+                'handle_count', 'handle_top_ratio', 'handle_bottom_ratio', 'handle_protrusion_ratio',
+                'handle_thickness_ratio', 'spout_ratio', 'detail_level',
                 'estimated_minutes_per_unit', 'estimated_price_idr', 'craft_notes', 'profile_points',
             ],
         ];
