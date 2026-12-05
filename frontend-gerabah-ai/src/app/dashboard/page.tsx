@@ -4,9 +4,10 @@ import type { FormEvent, ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, CalendarDays, Check, ChevronDown, ClipboardList, LayoutDashboard, LogOut, MapPin, MessageCircle, PackageCheck, Palette, Save, Settings2, ShieldCheck, Sparkles, Store, WalletCards, type LucideIcon } from "lucide-react";
 import PotteryViewer from "@/components/pottery-viewer";
+import { confirmAction, showError, showSuccess } from "@/lib/alerts";
 import { adminApi } from "@/lib/admin-api";
 
 const navItems = [
@@ -46,6 +47,11 @@ function productPriceLabel(price: Product["price"]) {
     : "Tanya harga";
 }
 
+function reportDashboardError(reason: unknown, fallback: string) {
+  if (reason instanceof Error && reason.message === "Sesi admin berakhir.") return;
+  void showError(reason, fallback);
+}
+
 function designShape(design?: Design | Product["design"]) {
   const shape = design?.params_json?.shape_type;
   if (shape === "kendi") return "silhouette-round";
@@ -54,18 +60,16 @@ function designShape(design?: Design | Product["design"]) {
 }
 
 function PageHeading({ section, onNewOrder }: { section: DashboardSection; onNewOrder: () => void }) {
-  const titles: Record<DashboardSection, [string, string]> = {
-    overview: ["Selamat datang, Pak Darno", "Ringkasan pesanan, kapasitas, dan aktivitas bengkel Kasongan."],
-    studio: ["Studio ide 3D", "Bentuk baru dimulai dari bayangan di kepala."],
-    gallery: ["Galeri desain", "Semua bentuk dari studio dan permintaan pelanggan."],
-    orders: ["Pesanan & jadwal", "Pantau proses kerja dan rencana selesai."],
-    settings: ["Aturan bengkel", "Info yang digunakan pada katalog dan komunikasi pelanggan."],
+  const titles: Record<DashboardSection, string> = {
+    overview: "Selamat datang, Pak Darno",
+    studio: "Studio ide 3D",
+    gallery: "Galeri desain",
+    orders: "Pesanan & jadwal",
+    settings: "Aturan bengkel",
   };
-  const Icon = navItems.find((item) => item.id === section)?.icon ?? LayoutDashboard;
   return <div className="dash-page-heading">
     <div className="dash-heading-copy">
-      <span className="dash-heading-icon"><Icon size={19} strokeWidth={1.7} aria-hidden="true" /></span>
-      <div><p>{titles[section][1]}</p><h1>{titles[section][0]}</h1></div>
+      <h1>{titles[section]}</h1>
     </div>
     {section === "overview" && <button className="button button-dark" type="button" onClick={onNewOrder}><ClipboardList size={14} /> Catat pesanan <ArrowRight size={14} /></button>}
   </div>;
@@ -87,10 +91,16 @@ function CapacityRow({ capacity, onSave }: { capacity: Capacity; onSave: (id: nu
   const [saved, setSaved] = useState(false);
   async function save() {
     setSaving(true);
-    await onSave(capacity.id, units);
-    setSaving(false);
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1600);
+    try {
+      await onSave(capacity.id, units);
+      setSaved(true);
+      void showSuccess("Kapasitas tersimpan", `Kuota ${capacity.group_name} berhasil diperbarui.`);
+      window.setTimeout(() => setSaved(false), 1600);
+    } catch (reason) {
+      reportDashboardError(reason, "Kapasitas belum tersimpan.");
+    } finally {
+      setSaving(false);
+    }
   }
   return <div className="capacity-row">
     <div className="capacity-name"><strong>{capacity.group_name}</strong><small>{capacity.worker_count} perajin</small></div>
@@ -141,7 +151,6 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
   const [shape, setShape] = useState<"vase" | "kendi" | "bowl">("vase");
   const [color, setColor] = useState("#ad563f");
   const [prompt, setPrompt] = useState("");
-  const [notice, setNotice] = useState("");
   const [height, setHeight] = useState(42);
   const [diameter, setDiameter] = useState(22);
   const [generated, setGenerated] = useState<Design | null>(null);
@@ -151,15 +160,14 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
   async function previewDesign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setNotice("");
     try {
       const result = await adminApi<{ data: Design }>("designs/generate", { method: "POST", body: JSON.stringify({ provider, prompt_text: prompt, shape_type: shape === "vase" ? "vas" : shape === "bowl" ? "mangkuk" : "kendi", height_cm: height, diameter_cm: diameter, color_hex: color }) });
       setGenerated(result.data);
       setProductName(result.data.title);
       setProductPrice(Number(result.data.estimated_price));
-      setNotice(`Desain ${result.data.design_code} tersimpan.`);
+      void showSuccess("Desain berhasil dibuat", `Kode desain ${result.data.design_code} siap diterbitkan.`);
     } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : "Desain belum dapat dibuat.");
+      reportDashboardError(reason, "Desain belum dapat dibuat.");
     } finally {
       setBusy(false);
     }
@@ -167,13 +175,19 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!generated) return;
+    const confirmed = await confirmAction({
+      title: "Terbitkan produk ke katalog?",
+      text: `${productName.trim()} akan ditampilkan di katalog dengan harga ${rupiah(productPrice)}.`,
+      confirmText: "Terbitkan produk",
+    });
+    if (!confirmed) return;
     setBusy(true);
     try {
       await adminApi(`designs/${generated.design_code}/publish`, { method: "POST", body: JSON.stringify({ name: productName, price: productPrice, category: "Gerabah custom" }) });
-      setNotice("Desain diterbitkan sebagai produk katalog.");
+      void showSuccess("Produk diterbitkan", `${productName.trim()} sudah masuk ke katalog.`);
       onReload();
     } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : "Produk belum dapat diterbitkan.");
+      reportDashboardError(reason, "Produk belum dapat diterbitkan.");
     } finally {
       setBusy(false);
     }
@@ -194,7 +208,7 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
       <div className="form-field"><label htmlFor="design-shape">Siluet</label><select id="design-shape" value={shape} onChange={(event) => setShape(event.target.value as typeof shape)}><option value="vase">Vas ramping</option><option value="kendi">Kendi bulat</option><option value="bowl">Mangkuk lebar</option></select></div>
       <div className="form-split"><div className="form-field"><label htmlFor="design-height">Tinggi · {height} cm</label><input id="design-height" type="range" min="10" max="100" value={height} onChange={(event) => setHeight(Number(event.target.value))} /></div><div className="form-field"><label htmlFor="design-diameter">Diameter · {diameter} cm</label><input id="design-diameter" type="range" min="8" max="60" value={diameter} onChange={(event) => setDiameter(Number(event.target.value))} /></div></div>
       <div className="form-field"><label htmlFor="design-color">Warna tanah</label><div className="color-control"><input id="design-color" type="color" value={color} onChange={(event) => setColor(event.target.value)} /><span>{color.toUpperCase()}</span></div></div>
-      <button className="button button-dark" type="submit" disabled={busy}><Sparkles size={14} /> {busy ? "AI sedang merancang..." : `Generate dengan ${provider === "groq" ? "Qwen 3.8" : "Gemini Flash Lite"}`} <ArrowRight size={14} /></button><p className="form-notice" aria-live="polite">{notice}</p>
+      <button className="button button-dark" type="submit" disabled={busy}><Sparkles size={14} /> {busy ? "AI sedang merancang..." : `Generate dengan ${provider === "groq" ? "Qwen 3.8" : "Gemini Flash Lite"}`} <ArrowRight size={14} /></button>
       </form>
       {generated && <form className="publish-form" onSubmit={publish}><div className="studio-section-heading"><span className="studio-section-icon"><PackageCheck size={16} aria-hidden="true" /></span><div><h3>Terbitkan ke katalog</h3><p>Jadikan rancangan ini produk bengkel.</p></div></div><div className="form-field"><label htmlFor="publish-name">Nama produk</label><input id="publish-name" value={productName} onChange={(event) => setProductName(event.target.value)} required /></div><div className="form-field"><label htmlFor="publish-price">Harga dasar (Rp)</label><input id="publish-price" type="number" min="0" value={productPrice} onChange={(event) => setProductPrice(Number(event.target.value))} required /></div><button type="submit" disabled={busy}>Terbitkan produk <ArrowUpRight size={13} /></button></form>}
       <div className="studio-saved-designs"><div className="studio-saved-heading"><Palette size={15} aria-hidden="true" /><strong>Produk katalog</strong></div>{products.slice(0, 4).map((product) => <span key={product.id}>{product.name}<small>{productPriceLabel(product.price)}</small></span>)}</div>
@@ -221,35 +235,180 @@ function NewOrderForm({ products, onCreated }: { products: Product[]; onCreated:
   const [quantity, setQuantity] = useState(1);
   const [core, setCore] = useState(1);
   const [neighbors, setNeighbors] = useState(0);
-  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
   async function createOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!Number.isInteger(quantity) || quantity < 1 || !Number.isInteger(core) || !Number.isInteger(neighbors) || core < 0 || neighbors < 0 || core + neighbors !== quantity) {
+      await showError("Alokasi tim inti dan perajin tetangga harus berjumlah sama dengan jumlah unit.");
+      return;
+    }
+
+    const confirmed = await confirmAction({
+      title: "Simpan pesanan manual?",
+      text: `Pesanan ${quantity} unit untuk ${customer.trim()} akan ditambahkan ke antrean.`,
+      confirmText: "Simpan pesanan",
+    });
+    if (!confirmed) return;
+
+    setSaving(true);
     try {
       await adminApi("orders", { method: "POST", body: JSON.stringify({ customer_name: customer, customer_phone: phone, product_id: Number(productId), quantity, core_team_units: core, neighbor_units: neighbors }) });
-      setMessage("Pesanan tersimpan.");
+      void showSuccess("Pesanan tersimpan", `Pesanan untuk ${customer.trim()} sudah masuk ke antrean.`);
       setCustomer("");
       setPhone("");
       onCreated();
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : "Pesanan belum tersimpan.");
+      reportDashboardError(reason, "Pesanan belum tersimpan.");
+    } finally {
+      setSaving(false);
     }
   }
-  return <details className="new-order-details"><summary><span className="new-order-icon"><ClipboardList size={17} aria-hidden="true" /></span><span className="new-order-copy"><strong>Catat pesanan manual</strong><small>Masukkan detail pesanan yang diterima langsung.</small></span><ChevronDown className="new-order-chevron" size={16} aria-hidden="true" /></summary><form className="new-order-form" onSubmit={createOrder}><div className="form-field"><label htmlFor="order-customer">Nama pelanggan</label><input id="order-customer" required value={customer} onChange={(event) => setCustomer(event.target.value)} /></div><div className="form-field"><label htmlFor="order-phone">Nomor telepon</label><input id="order-phone" value={phone} onChange={(event) => setPhone(event.target.value)} /></div><div className="form-field"><label htmlFor="order-product">Produk</label><select id="order-product" required value={productId} onChange={(event) => setProductId(event.target.value)}><option value="">Pilih produk</option>{products.filter((product) => product.is_active).map((product) => <option value={product.id} key={product.id}>{product.name}</option>)}</select></div><div className="form-field"><label htmlFor="order-quantity">Jumlah unit</label><input id="order-quantity" type="number" min="1" value={quantity} onChange={(event) => { const next = Number(event.target.value); setQuantity(next); setCore(next - neighbors); }} /></div><div className="form-split"><div className="form-field"><label htmlFor="order-core">Tim inti</label><input id="order-core" type="number" min="0" value={core} onChange={(event) => { const next = Number(event.target.value); setCore(next); setNeighbors(quantity - next); }} /></div><div className="form-field"><label htmlFor="order-neighbors">Tetangga</label><input id="order-neighbors" type="number" min="0" value={neighbors} onChange={(event) => { const next = Number(event.target.value); setNeighbors(next); setCore(quantity - next); }} /></div></div><button className="button button-dark" type="submit">Simpan pesanan <ArrowRight size={13} /></button><p className="form-notice" aria-live="polite">{message}</p></form></details>;
+  return <details className="new-order-details">
+    <summary><span className="new-order-icon"><ClipboardList size={17} aria-hidden="true" /></span><span className="new-order-copy"><strong>Catat pesanan manual</strong><small>Masukkan detail pesanan yang diterima langsung.</small></span><ChevronDown className="new-order-chevron" size={16} aria-hidden="true" /></summary>
+    <form className="new-order-form" onSubmit={createOrder}>
+      <div className="form-field"><label htmlFor="order-customer">Nama pelanggan</label><input id="order-customer" required value={customer} onChange={(event) => setCustomer(event.target.value)} /></div>
+      <div className="form-field"><label htmlFor="order-phone">Nomor telepon</label><input id="order-phone" value={phone} onChange={(event) => setPhone(event.target.value)} /></div>
+      <div className="form-field"><label htmlFor="order-product">Produk</label><select id="order-product" required value={productId} onChange={(event) => setProductId(event.target.value)}><option value="">Pilih produk</option>{products.filter((product) => product.is_active).map((product) => <option value={product.id} key={product.id}>{product.name}</option>)}</select></div>
+      <div className="form-field"><label htmlFor="order-quantity">Jumlah unit</label><input id="order-quantity" type="number" min="1" value={quantity} onChange={(event) => { const next = Number(event.target.value); setQuantity(next); setCore(next - neighbors); }} /></div>
+      <div className="form-split">
+        <div className="form-field"><label htmlFor="order-core">Tim inti</label><input id="order-core" type="number" min="0" max={quantity} value={core} onChange={(event) => { const next = Number(event.target.value); setCore(next); setNeighbors(quantity - next); }} /></div>
+        <div className="form-field"><label htmlFor="order-neighbors">Tetangga</label><input id="order-neighbors" type="number" min="0" max={quantity} value={neighbors} onChange={(event) => { const next = Number(event.target.value); setNeighbors(next); setCore(quantity - next); }} /></div>
+      </div>
+      <button className="button button-dark" type="submit" disabled={saving}>{saving ? "Menyimpan..." : "Simpan pesanan"} <ArrowRight size={13} /></button>
+    </form>
+  </details>;
 }
 
 function Orders({ orders, products, onReload }: { orders: Order[]; products: Product[]; onReload: () => void }) {
-  async function updateOrder(id: number, payload: Record<string, unknown>) {
-    await adminApi(`orders/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-    onReload();
+  async function updateOrder(id: number, orderCode: string, field: string, nextValue: string, payload: Record<string, unknown>) {
+    const confirmed = await confirmAction({
+      title: `Ubah ${field.toLowerCase()}?`,
+      text: `${orderCode}: ${field} akan diubah menjadi "${nextValue}".`,
+      confirmText: "Simpan perubahan",
+      danger: nextValue === "Ditolak" || nextValue === "Bukti ditolak",
+    });
+    if (!confirmed) return;
+
+    try {
+      await adminApi(`orders/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+      void showSuccess("Status diperbarui", `${field} ${orderCode} berhasil diubah.`);
+      onReload();
+    } catch (reason) {
+      reportDashboardError(reason, "Perubahan status pesanan belum tersimpan.");
+    }
   }
-  return <><NewOrderForm products={products} onCreated={onReload} /><section className="dash-panel"><PanelHeading icon={ClipboardList} title="Daftar pesanan" description="Jadwal, alokasi, pembayaran, dan status tersimpan" trailing={<span className="status-pill"><i /> {orders.length} pesanan</span>} /><div className="table-wrap"><table className="data-table"><thead><tr><th>Kode & pelanggan</th><th>Pesanan</th><th>Jadwal selesai</th><th>Alokasi</th><th>Pembayaran</th><th>Status</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.order_code}</strong><small>{order.customer_name}</small>{order.customer_phone && <small>{order.customer_phone}</small>}</td><td>{order.product?.name ?? order.design?.title ?? "Desain custom"} · {order.quantity} unit</td><td>{order.estimated_finish_date ?? "Belum diatur"}</td><td>{order.core_team_units} inti · {order.neighbor_units} tetangga</td><td><div className="payment-cell"><span className={`payment-badge ${order.payment_status}`}>{paymentLabel(order.payment_status)}</span>{order.requires_dp && <small>Wajib DP {order.dp_percent ?? 50}% · {rupiah(order.dp_amount)} dari {rupiah(order.total_price)}</small>}{order.payment_note && <small className="payment-note">{order.payment_note}</small>}{order.payment_proof_url && <a href={order.payment_proof_url} target="_blank" rel="noreferrer">Lihat bukti <ArrowUpRight size={11} /></a>}<select className="status-select payment-select" value={order.payment_status} aria-label={`Pembayaran ${order.order_code}`} onChange={(event) => void updateOrder(order.id, { payment_status: event.target.value })}><option value="unpaid">Belum bayar</option><option value="awaiting_verification">Perlu dicek</option><option value="paid">Sudah bayar</option><option value="rejected">Bukti ditolak</option></select></div></td><td><select className="status-select" value={order.status} aria-label={`Status ${order.order_code}`} onChange={(event) => void updateOrder(order.id, { status: event.target.value })}><option value="pending">Menunggu</option><option value="menunggu_dp">Menunggu DP</option><option value="in_progress">Diproses</option><option value="completed">Selesai</option><option value="rejected">Ditolak</option></select></td></tr>)}</tbody></table></div></section></>;
+  return <>
+    <NewOrderForm products={products} onCreated={onReload} />
+    <section className="dash-panel">
+      <PanelHeading icon={ClipboardList} title="Daftar pesanan" description="Jadwal, alokasi, pembayaran, dan status tersimpan" trailing={<span className="status-pill"><i /> {orders.length} pesanan</span>} />
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead><tr><th>Kode & pelanggan</th><th>Pesanan</th><th>Jadwal selesai</th><th>Alokasi</th><th>Pembayaran</th><th>Status</th></tr></thead>
+          <tbody>{orders.map((order) => <tr key={order.id}>
+            <td><strong>{order.order_code}</strong><small>{order.customer_name}</small>{order.customer_phone && <small>{order.customer_phone}</small>}</td>
+            <td>{order.product?.name ?? order.design?.title ?? "Desain custom"} · {order.quantity} unit</td>
+            <td>{order.estimated_finish_date ?? "Belum diatur"}</td>
+            <td>{order.core_team_units} inti · {order.neighbor_units} tetangga</td>
+            <td>
+              <div className="payment-cell">
+                <span className={`payment-badge ${order.payment_status}`}>{paymentLabel(order.payment_status)}</span>
+                {order.requires_dp && <small>Wajib DP {order.dp_percent ?? 50}% · {rupiah(order.dp_amount)} dari {rupiah(order.total_price)}</small>}
+                {order.payment_note && <small className="payment-note">{order.payment_note}</small>}
+                {order.payment_proof_url && <a href={order.payment_proof_url} target="_blank" rel="noreferrer">Lihat bukti <ArrowUpRight size={11} /></a>}
+                <select
+                  className="status-select payment-select"
+                  value={order.payment_status}
+                  aria-label={`Pembayaran ${order.order_code}`}
+                  onChange={(event) => {
+                    const nextStatus = event.currentTarget.value;
+                    event.currentTarget.value = order.payment_status;
+                    if (nextStatus !== order.payment_status) {
+                      void updateOrder(order.id, order.order_code, "Pembayaran", paymentLabel(nextStatus), { payment_status: nextStatus });
+                    }
+                  }}
+                >
+                  <option value="unpaid">Belum bayar</option>
+                  <option value="awaiting_verification">Perlu dicek</option>
+                  <option value="paid">Sudah bayar</option>
+                  <option value="rejected">Bukti ditolak</option>
+                </select>
+              </div>
+            </td>
+            <td>
+              <select
+                className="status-select"
+                value={order.status}
+                aria-label={`Status ${order.order_code}`}
+                onChange={(event) => {
+                  const nextStatus = event.currentTarget.value;
+                  event.currentTarget.value = order.status;
+                  if (nextStatus !== order.status) {
+                    void updateOrder(order.id, order.order_code, "Status pesanan", statusLabel(nextStatus), { status: nextStatus });
+                  }
+                }}
+              >
+                <option value="pending">Menunggu</option>
+                <option value="menunggu_dp">Menunggu DP</option>
+                <option value="in_progress">Diproses</option>
+                <option value="completed">Selesai</option>
+                <option value="rejected">Ditolak</option>
+              </select>
+            </td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </section>
+  </>;
 }
 
 function ProductRow({ product, onSave }: { product: Product; onSave: (product: Product, values: { name: string; price: number | null; is_active: boolean }) => Promise<void> }) {
   const [name, setName] = useState(product.name);
   const [price, setPrice] = useState(product.price == null ? "" : String(product.price));
   const [active, setActive] = useState(product.is_active);
-  return <tr><td><input className="table-edit-input" value={name} onChange={(event) => setName(event.target.value)} aria-label={`Nama ${product.name}`} /></td><td><input className="table-edit-input price" type="number" min="0" value={price} placeholder="Belum diatur" onChange={(event) => setPrice(event.target.value)} aria-label={`Harga ${product.name}`} /></td><td>{product.design?.design_code ?? "Manual"}</td><td><label className="toggle-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Tayang</label></td><td><button className="table-save" type="button" onClick={() => void onSave(product, { name, price: price === "" ? null : Number(price), is_active: active })}><Save size={12} /> Simpan</button></td></tr>;
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    const normalizedName = name.trim();
+    const normalizedPrice = price === "" ? null : Number(price);
+    if (!normalizedName) {
+      void showError("Nama produk wajib diisi.");
+      return;
+    }
+    if (normalizedPrice !== null && (!Number.isFinite(normalizedPrice) || normalizedPrice < 0)) {
+      void showError("Harga produk harus berupa angka nol atau lebih.");
+      return;
+    }
+    if (product.is_active && !active) {
+      const confirmed = await confirmAction({
+        title: "Nonaktifkan produk ini?",
+        text: `${normalizedName} tidak akan ditampilkan di katalog pelanggan.`,
+        confirmText: "Nonaktifkan",
+        danger: true,
+      });
+      if (!confirmed) {
+        setActive(true);
+        return;
+      }
+    }
+
+    setSaving(true);
+    try {
+      await onSave(product, { name: normalizedName, price: normalizedPrice, is_active: active });
+      void showSuccess("Produk diperbarui", `${normalizedName} berhasil disimpan.`);
+    } catch (reason) {
+      reportDashboardError(reason, "Produk belum berhasil disimpan.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <tr>
+    <td><input className="table-edit-input" value={name} onChange={(event) => setName(event.target.value)} aria-label={`Nama ${product.name}`} /></td>
+    <td><input className="table-edit-input price" type="number" min="0" value={price} placeholder="Belum diatur" onChange={(event) => setPrice(event.target.value)} aria-label={`Harga ${product.name}`} /></td>
+    <td>{product.design?.design_code ?? "Manual"}</td>
+    <td><label className="toggle-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Tayang</label></td>
+    <td><button className="table-save" type="button" disabled={saving} onClick={() => void save()}><Save size={12} /> {saving ? "Menyimpan..." : "Simpan"}</button></td>
+  </tr>;
 }
 
 function ProductManager({ products, onReload }: { products: Product[]; onReload: () => void }) {
@@ -262,18 +421,33 @@ function ProductManager({ products, onReload }: { products: Product[]; onReload:
 
 function Settings({ settings, onSave }: { settings: Record<string, string>; onSave: (settings: Record<string, string>) => Promise<void> }) {
   const [form, setForm] = useState(settings);
-  const [saved, setSaved] = useState("");
-  function change(key: string, value: string) { setForm((previous) => ({ ...previous, [key]: value })); setSaved(""); }
+  const [saving, setSaving] = useState(false);
+  function change(key: string, value: string) { setForm((previous) => ({ ...previous, [key]: value })); }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await onSave(form);
-    setSaved("Perubahan tersimpan ke database.");
+    const confirmed = await confirmAction({
+      title: "Simpan perubahan bengkel?",
+      text: "Informasi dan kebijakan ini akan digunakan pada katalog dan komunikasi pelanggan.",
+      confirmText: "Simpan perubahan",
+    });
+    if (!confirmed) return;
+
+    setSaving(true);
+    try {
+      await onSave(form);
+      void showSuccess("Pengaturan tersimpan", "Informasi bengkel berhasil diperbarui.");
+    } catch (reason) {
+      reportDashboardError(reason, "Pengaturan belum berhasil disimpan.");
+    } finally {
+      setSaving(false);
+    }
   }
-  return <div className="settings-layout"><form className="settings-form" onSubmit={submit}><div className="settings-heading"><span className="settings-heading-icon"><Store size={17} aria-hidden="true" /></span><div><h2>Informasi bengkel</h2><p>Kontak, lokasi, dan ketentuan untuk pelanggan.</p></div></div><div className="form-field"><label htmlFor="shop-whatsapp">Nomor WhatsApp internasional</label><input id="shop-whatsapp" value={form.wa_bot_number ?? ""} onChange={(event) => change("wa_bot_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-admin">Nomor WhatsApp Pak Darno (perintah bot)</label><input id="shop-admin" placeholder="628xxxxxxxxxx" value={form.admin_wa_number ?? ""} onChange={(event) => change("admin_wa_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-policy">Kebijakan pengiriman</label><textarea id="shop-policy" value={form.shipping_warranty_policy ?? ""} onChange={(event) => change("shipping_warranty_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-dp">Kebijakan uang muka</label><textarea id="shop-dp" value={form.dp_policy ?? ""} onChange={(event) => change("dp_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-address"><MapPin size={12} aria-hidden="true" /> Alamat bengkel</label><input id="shop-address" value={form.workshop_address ?? ""} onChange={(event) => change("workshop_address", event.target.value)} /></div><button className="button button-dark" type="submit">Simpan perubahan <ArrowRight size={14} /></button><p className="form-notice" aria-live="polite">{saved}</p></form><aside className="policy-note"><div className="policy-note-heading"><span><MessageCircle size={16} aria-hidden="true" /></span><div><strong>Perintah WhatsApp Pak Darno</strong><p>Kirim dari nomor admin yang terdaftar.</p></div></div><div className="command-list"><span><code>slot</code> cek kapasitas dan sisa slot</span><span><code>rekap</code> jumlah pesanan per status</span><span><code>pesanan</code> antrean pesanan terdekat</span><span><code>bayar</code> bukti bayar & DP yang menunggu</span><span><code>order ORD-XXXXXX</code> detail satu pesanan</span><span><code>proses ORD-XXXXXX</code> tandai dikerjakan</span><span><code>selesai ORD-XXXXXX</code> tandai selesai</span><span><code>tolak ORD-XXXXXX</code> tandai ditolak</span><span><code>sudah bayar ORD-XXXXXX</code> pembayaran sah, DP lolos</span><span><code>tolak bayar ORD-XXXXXX</code> bukti bayar tidak sah</span><span><code>kapasitas inti 30</code> ubah kuota harian tim inti</span><span><code>kapasitas tetangga 20</code> ubah kuota perajin tetangga</span></div><small className="policy-note-foot">Bot pelanggan sudah aktif: katalog, slot, pengiriman, alamat, bayar, pesanan dari tombol katalog dan tautan pratinjau desain, serta pembacaan bukti transfer. Pesanan di atas 1.000 unit otomatis berstatus <strong>Menunggu DP</strong> (DP 50–60%) sampai kamu menandai pembayarannya sah.</small></aside></div>;
+  return <div className="settings-layout"><form className="settings-form" onSubmit={submit}><div className="settings-heading"><span className="settings-heading-icon"><Store size={17} aria-hidden="true" /></span><div><h2>Informasi bengkel</h2><p>Kontak, lokasi, dan ketentuan untuk pelanggan.</p></div></div><div className="form-field"><label htmlFor="shop-whatsapp">Nomor WhatsApp internasional</label><input id="shop-whatsapp" value={form.wa_bot_number ?? ""} onChange={(event) => change("wa_bot_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-admin">Nomor WhatsApp Pak Darno (perintah bot)</label><input id="shop-admin" placeholder="628xxxxxxxxxx" value={form.admin_wa_number ?? ""} onChange={(event) => change("admin_wa_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-policy">Kebijakan pengiriman</label><textarea id="shop-policy" value={form.shipping_warranty_policy ?? ""} onChange={(event) => change("shipping_warranty_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-dp">Kebijakan uang muka</label><textarea id="shop-dp" value={form.dp_policy ?? ""} onChange={(event) => change("dp_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-address"><MapPin size={12} aria-hidden="true" /> Alamat bengkel</label><input id="shop-address" value={form.workshop_address ?? ""} onChange={(event) => change("workshop_address", event.target.value)} /></div><button className="button button-dark" type="submit" disabled={saving}>{saving ? "Menyimpan..." : "Simpan perubahan"} <ArrowRight size={14} /></button></form><aside className="policy-note"><div className="policy-note-heading"><span><MessageCircle size={16} aria-hidden="true" /></span><div><strong>Perintah WhatsApp Pak Darno</strong><p>Kirim dari nomor admin yang terdaftar.</p></div></div><div className="command-list"><span><code>slot</code> cek kapasitas dan sisa slot</span><span><code>rekap</code> jumlah pesanan per status</span><span><code>pesanan</code> antrean pesanan terdekat</span><span><code>bayar</code> bukti bayar & DP yang menunggu</span><span><code>order ORD-XXXXXX</code> detail satu pesanan</span><span><code>proses ORD-XXXXXX</code> tandai dikerjakan</span><span><code>selesai ORD-XXXXXX</code> tandai selesai</span><span><code>tolak ORD-XXXXXX</code> tandai ditolak</span><span><code>sudah bayar ORD-XXXXXX</code> pembayaran sah, DP lolos</span><span><code>tolak bayar ORD-XXXXXX</code> bukti bayar tidak sah</span><span><code>kapasitas inti 30</code> ubah kuota harian tim inti</span><span><code>kapasitas tetangga 20</code> ubah kuota perajin tetangga</span></div><small className="policy-note-foot">Bot pelanggan sudah aktif: katalog, slot, pengiriman, alamat, bayar, pesanan dari tombol katalog dan tautan pratinjau desain, serta pembacaan bukti transfer. Pesanan di atas 1.000 unit otomatis berstatus <strong>Menunggu DP</strong> (DP 50–60%) sampai kamu menandai pembayarannya sah.</small></aside></div>;
 }
 
 export default function DashboardPage() {
   const router = useRouter();
+  const sessionExpiredAlert = useRef(false);
   const [section, setSection] = useState<DashboardSection>("overview");
   const [overview, setOverview] = useState<OverviewData>(emptyOverview);
   const [products, setProducts] = useState<Product[]>([]);
@@ -285,7 +459,14 @@ export default function DashboardPage() {
   const [reload, setReload] = useState(0);
   const activeLabel = navItems.find((item) => item.id === section)?.label ?? "Ringkasan";
   useEffect(() => {
-    const expire = () => router.replace("/login");
+    const expire = () => {
+      if (sessionExpiredAlert.current) return;
+      sessionExpiredAlert.current = true;
+      void showError("Sesi admin berakhir. Silakan masuk kembali.").then(() => {
+        router.replace("/login");
+        router.refresh();
+      });
+    };
     window.addEventListener("darno:session-expired", expire);
     return () => window.removeEventListener("darno:session-expired", expire);
   }, [router]);
@@ -338,15 +519,29 @@ export default function DashboardPage() {
   }
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.replace("/login");
-    router.refresh();
+    const confirmed = await confirmAction({
+      title: "Keluar dari dashboard?",
+      text: "Sesi admin akan diakhiri dan kamu perlu masuk kembali untuk mengelola bengkel.",
+      confirmText: "Ya, keluar",
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.message ?? "Sesi belum berhasil diakhiri.");
+      void showSuccess("Berhasil keluar", "Sesi admin telah diakhiri.");
+      router.replace("/login");
+      router.refresh();
+    } catch (reason) {
+      void showError(reason, "Tidak dapat mengakhiri sesi admin.");
+    }
   }
 
   return <main className="dashboard-shell">
     <aside className="dash-sidebar">
       <Link className="dash-brand" href="/" aria-label="Kembali ke Gerabah Darno"><Image className="dash-brand-logo" src="/logo-putih.png" alt="" aria-hidden="true" width={42} height={42} /><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link>
-      <p className="dash-shop-label">Admin studio</p>
       <nav className="dash-nav" aria-label="Menu dashboard">{navItems.map((item) => { const Icon = item.icon; return <button aria-current={section === item.id ? "page" : undefined} className={section === item.id ? "active" : ""} key={item.id} onClick={() => navigateToSection(item.id)} type="button"><Icon size={15} strokeWidth={1.8} /><span>{item.label}</span></button>; })}</nav>
       <div className="dash-sidebar-bottom"><div className="dash-operator"><span className="operator-avatar">PD</span><span><strong>Pak Darno</strong><small>Pemilik bengkel</small></span></div></div>
     </aside>

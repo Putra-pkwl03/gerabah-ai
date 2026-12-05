@@ -45,12 +45,12 @@ class DesignRevisionTest extends TestCase
         ]);
 
         $response = $this->postJson('/api/public/designs/generate', [
-            'provider' => 'gemini',
             'prompt_text' => 'Ubah vas ini menjadi mangkuk biru',
             'base_design_code' => 'GD-BASE01',
         ]);
 
         $response->assertCreated()
+            ->assertJsonPath('data.ai_provider', 'gemini')
             ->assertJsonPath('data.params_json.shape_type', 'mangkuk')
             ->assertJsonPath('data.params_json.color_hex', '#336699');
 
@@ -61,6 +61,62 @@ class DesignRevisionTest extends TestCase
                 && str_contains($text, 'Ubah vas ini menjadi mangkuk biru')
                 && str_contains($text, 'preserve every existing detail');
         });
+    }
+
+    public function test_customer_generation_falls_back_to_groq_when_gemini_is_rate_limited(): void
+    {
+        config([
+            'services.gemini.api_key' => 'gemini-test-key',
+            'services.gemini.model' => 'gemini-test-model',
+            'services.groq.api_key' => 'groq-test-key',
+            'services.groq.model' => 'groq-test-model',
+        ]);
+
+        $parameters = $this->designParameters();
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response(['error' => ['message' => 'busy']], 429),
+            'https://api.groq.com/openai/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => json_encode($parameters)]]],
+            ]),
+        ]);
+
+        $response = $this->postJson('/api/public/designs/generate', [
+            'prompt_text' => 'Buat vas warna tanah merah',
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.ai_provider', 'groq')
+            ->assertJsonPath('data.ai_model', 'groq-test-model');
+
+        Http::assertSentCount(2);
+    }
+
+    public function test_customer_generation_reports_when_both_providers_are_unavailable(): void
+    {
+        config([
+            'services.gemini.api_key' => 'gemini-test-key',
+            'services.gemini.model' => 'gemini-test-model',
+            'services.groq.api_key' => 'groq-test-key',
+            'services.groq.model' => 'groq-test-model',
+        ]);
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response(['error' => ['message' => 'busy']], 429),
+            'https://api.groq.com/openai/v1/chat/completions' => Http::response(['error' => ['message' => 'busy']], 429),
+        ]);
+
+        $this->postJson('/api/public/designs/generate', [
+            'prompt_text' => 'Buat vas warna tanah merah',
+        ])->assertStatus(429)
+            ->assertJsonPath('message', 'Layanan AI utama dan cadangannya belum dapat menerima permintaan. Tunggu sebentar lalu coba lagi.');
+    }
+
+    public function test_customer_cannot_choose_an_ai_provider(): void
+    {
+        $this->postJson('/api/public/designs/generate', [
+            'prompt_text' => 'Buat vas warna tanah merah',
+            'provider' => 'groq',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('provider');
     }
 
     private function designParameters(): array

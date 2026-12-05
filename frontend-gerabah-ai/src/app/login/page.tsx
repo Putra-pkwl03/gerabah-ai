@@ -6,18 +6,17 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, KeyRound } from "lucide-react";
+import { showError, showSuccess } from "@/lib/alerts";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("pakdarno@gerabah.local");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
-    setError("");
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
@@ -26,10 +25,11 @@ export default function LoginPage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message ?? "Tidak bisa masuk.");
+      void showSuccess("Berhasil masuk", "Selamat datang di ruang kerja bengkel.");
       router.replace("/dashboard");
       router.refresh();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Tidak bisa masuk.");
+      void showError(reason, "Tidak bisa masuk. Periksa kembali email dan kata sandi.");
     } finally {
       setLoading(false);
     }
@@ -61,7 +61,6 @@ export default function LoginPage() {
             <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
             <label htmlFor="admin-password">Password</label>
             <input id="admin-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
-            {error && <p className="login-error" role="alert">{error}</p>}
             <button className="button button-dark" type="submit" disabled={loading}>{loading ? "Memeriksa akses..." : "Masuk ke dashboard"} {loading ? <KeyRound size={15} /> : <ArrowRight size={15} />}</button>
           </form>
           <p className="login-footnote">Akses khusus pemilik bengkel</p>
