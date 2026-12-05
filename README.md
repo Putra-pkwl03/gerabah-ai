@@ -78,12 +78,12 @@ cd frontend-gerabah-ai; npm run dev
 Halaman utama frontend akan menampilkan status koneksi ke backend secara langsung.
 
 Flow diagram sebagai acuan pengembangan
-![alt text](<flow chart.png>)
+![alt text](flowchart.png)
 
 flowchart
-![alt text](<flow chart-1.png>)
+![alt text](flowchart-1.png)
 
 System Overview Diagram
-![alt text](<WhatsApp Image 2026-12-05 at 10.26.24.jpeg>)
+![alt text](arst.jpeg)
 
 SELAMAT MENGERJAKAN !!!
