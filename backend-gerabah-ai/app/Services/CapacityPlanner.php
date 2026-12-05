@@ -65,6 +65,11 @@ class CapacityPlanner
      * hari-hari berikutnya. Pembagian tim inti dan perajin tetangga dihitung per
      * hari sehingga pesanan besar tetap mendapat jadwal yang masuk akal.
      *
+     * Tanggal selesai diambil dari yang paling akhir antara:
+     * 1. hari terakhir yang masih kebagian slot kapasitas, dan
+     * 2. durasi kerajinan (jumlah unit × menit/unit ÷ total jam kerja per hari),
+     * supaya pesanan banyak tidak dijadwalkan terlalu optimistis.
+     *
      * @return array<string, mixed>
      */
     public function plan(int $quantity, int $minutesPerUnit): array
@@ -101,8 +106,18 @@ class CapacityPlanner
         }
 
         $scheduled = $remaining === 0;
-        $finish = $scheduled ? ($lastDay ?? $start->copy()) : $start->copy()->addDays(self::HORIZON_DAYS);
-        $workDays = max(1, (int) ceil($minutesPerUnit / self::WORK_MINUTES_PER_DAY));
+        $slotDays = max(1, $daysNeeded);
+
+        // Durasi kerajinan nyata: total menit pengerjaan dibagi jumlah perajin yang
+        // benar-benar turun tangan (tim inti + tetangga jalan paralel). Dipakai
+        // sebagai batas bawah kedua supaya tanggal selesai tidak terlalu optimistis.
+        $engagedWorkers = $this->engagedWorkers($core, $neighbor);
+        $craftDays = max(1, (int) ceil($quantity * $minutesPerUnit / ($engagedWorkers * self::WORK_MINUTES_PER_DAY)));
+
+        $effectiveDays = max($slotDays, $craftDays);
+        $finish = $scheduled
+            ? $start->copy()->addDays($effectiveDays - 1)
+            : $start->copy()->addDays(self::HORIZON_DAYS);
 
         return [
             'quantity' => $quantity,
@@ -114,8 +129,11 @@ class CapacityPlanner
             'neighbor_available_today' => max(0, $neighborCapacity - $this->activeUnits('neighbor_units')),
             'scheduled' => $scheduled,
             'uses_neighbor' => $neighbor > 0,
-            'work_days' => max($workDays, $daysNeeded),
-            'days_used' => $daysNeeded,
+            'work_days' => $effectiveDays,
+            'slot_days' => $slotDays,
+            'craft_days' => $craftDays,
+            'engaged_workers' => $engagedWorkers,
+            'days_used' => $effectiveDays,
             'start_date' => $start,
             'finish_date' => $finish,
             'unscheduled_units' => $remaining,
@@ -138,7 +156,10 @@ class CapacityPlanner
             : "Dikerjakan tim inti sebanyak {$plan['core']} unit.";
 
         if ($plan['days_used'] > 1) {
-            $note .= " Bertahap {$plan['days_used']} hari kerja.";
+            $note .= " Bertahap {$plan['days_used']} hari kerja";
+            $note .= $plan['craft_days'] > $plan['slot_days']
+                ? ' (mengikuti lama pengerjaan tiap unit).'
+                : ' (mengikuti ketersediaan slot).';
         }
 
         return $note.' Slot mulai '.$plan['start_date']->format('d-m-Y').'.';
@@ -160,6 +181,30 @@ class CapacityPlanner
     }
 
     /**
+     * Jumlah perajin yang turun tangan untuk porsi tertentu, dihitung dari
+     * proporsi unit yang dikerjakan tiap kelompok terhadap kapasitas hariannya.
+     */
+    public function engagedWorkers(int $coreUnits, int $neighborUnits): int
+    {
+        $workers = 0;
+
+        foreach (ProductionCapacity::query()->where('is_active', true)->get() as $capacity) {
+            $isNeighbor = $capacity->group_code === 'neighbor_network';
+            $units = $isNeighbor ? $neighborUnits : $coreUnits;
+            $daily = (int) $capacity->daily_capacity_units;
+
+            if ($units <= 0 || $daily <= 0) {
+                continue;
+            }
+
+            $share = min(1, $units / $daily);
+            $workers += (int) max(1, ceil($capacity->worker_count * $share));
+        }
+
+        return max(1, $workers);
+    }
+
+    /**
      * Sisa slot hari ini untuk satu kelompok kerja.
      */
     public function availableToday(bool $neighbor = false): int
@@ -173,7 +218,7 @@ class CapacityPlanner
     public function activeUnits(string $column): int
     {
         return (int) Order::query()
-            ->whereIn('status', ['pending', 'in_progress'])
+            ->whereIn('status', Order::ACTIVE_STATUSES)
             ->whereDate('start_date', '<=', today())
             ->whereDate('estimated_finish_date', '>=', today())
             ->sum($column);
@@ -194,6 +239,7 @@ class CapacityPlanner
 
         return [
             'pending' => (int) ($counts['pending'] ?? 0),
+            'menunggu_dp' => (int) ($counts['menunggu_dp'] ?? 0),
             'in_progress' => (int) ($counts['in_progress'] ?? 0),
             'completed' => (int) ($counts['completed'] ?? 0),
             'rejected' => (int) ($counts['rejected'] ?? 0),
@@ -211,7 +257,7 @@ class CapacityPlanner
             ->when(
                 $status,
                 fn ($query) => $query->where('status', $status),
-                fn ($query) => $query->whereIn('status', ['pending', 'in_progress']),
+                fn ($query) => $query->whereIn('status', Order::ACTIVE_STATUSES),
             )
             ->orderByRaw('estimated_finish_date is null')
             ->orderBy('estimated_finish_date')
@@ -221,6 +267,7 @@ class CapacityPlanner
                 'order_code' => $order->order_code,
                 'customer_name' => $order->customer_name,
                 'status' => $order->status,
+                'payment_status' => $order->payment_status,
                 'quantity' => (int) $order->quantity,
                 'core_units' => (int) $order->core_team_units,
                 'neighbor_units' => (int) $order->neighbor_units,
@@ -239,7 +286,7 @@ class CapacityPlanner
     private function committedOrders()
     {
         return Order::query()
-            ->whereIn('status', ['pending', 'in_progress'])
+            ->whereIn('status', Order::ACTIVE_STATUSES)
             ->whereNotNull('start_date')
             ->get(['start_date', 'estimated_finish_date', 'core_team_units', 'neighbor_units']);
     }

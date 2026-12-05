@@ -23,6 +23,9 @@ class WorkshopAssistant
 {
     public const SETTING_ADMIN_NUMBER = 'admin_wa_number';
 
+    /** Ambang jumlah unit yang mewajibkan DP (mengikuti Order::DP_THRESHOLD_UNITS). */
+    public const DP_THRESHOLD_UNITS = Order::DP_THRESHOLD_UNITS;
+
     private const STATUS_ACTIONS = [
         'proses' => 'in_progress',
         'kerjakan' => 'in_progress',
@@ -32,12 +35,33 @@ class WorkshopAssistant
         'batal' => 'rejected',
     ];
 
+    private const PAYMENT_ACTIONS = [
+        'verifikasi' => 'awaiting_verification',
+        'cek bayar' => 'awaiting_verification',
+        'sudah bayar' => 'paid',
+        'bayar lunas' => 'paid',
+        'lunas' => 'paid',
+        'tolak bayar' => 'rejected',
+        'bayar tidak sah' => 'rejected',
+    ];
+
     private const STATUS_LABELS = [
         'pending' => 'Menunggu',
+        'menunggu_dp' => 'Menunggu DP',
         'in_progress' => 'Diproses',
         'completed' => 'Selesai',
         'rejected' => 'Ditolak',
     ];
+
+    private const PAYMENT_LABELS = [
+        'unpaid' => 'Belum bayar',
+        'awaiting_verification' => 'Bukti masuk, perlu dicek',
+        'paid' => 'Sudah dibayar',
+        'rejected' => 'Bukti ditolak',
+    ];
+
+    /** Status pesanan yang boleh dipilih Pak Darno dari chat. */
+    public const ORDER_STATUSES = ['pending', 'menunggu_dp', 'in_progress', 'completed', 'rejected'];
 
     public function __construct(private CapacityPlanner $planner) {}
 
@@ -76,15 +100,26 @@ class WorkshopAssistant
         }
 
         if (preg_match('/\b(GD|WA|ORD)-[A-Z0-9]{6}\b/i', $message, $codeMatch)) {
+            $code = strtoupper($codeMatch[0]);
+            $payment = $this->detectPaymentAction($text);
+
+            if ($payment !== null) {
+                return $this->updatePaymentStatus($code, $payment);
+            }
+
             $status = $this->detectStatusAction($text);
 
             if ($status !== null) {
-                return $this->updateOrderStatus(strtoupper($codeMatch[0]), $status);
+                return $this->updateOrderStatus($code, $status);
             }
         }
 
         if (preg_match('/\border\s+(ORD-[A-Z0-9]{6})\b/i', $message, $matches)) {
             return $this->orderDetail(strtoupper($matches[1]));
+        }
+
+        if (preg_match('/\b(bukti|pembayaran|transfer|bayar)\b/', $text)) {
+            return $this->paymentQueue();
         }
 
         if (preg_match('/\b(rekap|ringkasan|laporan)\b/', $text)) {
@@ -143,7 +178,42 @@ class WorkshopAssistant
             return $this->customerMenu();
         }
 
+        // Pelanggan menyebutkan kode pesanan untuk mencantolkan bukti transfer.
+        if (preg_match('/\b(?:pesan|order)\s+(ORD-[A-Z0-9]{6})\b/i', $message, $matches)) {
+            return $this->linkOrderForProof(strtoupper($matches[1]));
+        }
+
         return null;
+    }
+
+    /**
+     * Pelanggan menyebutkan kode pesanan sebelum mengirim bukti transfer.
+     */
+    public function linkOrderForProof(string $orderCode): string
+    {
+        $order = Order::query()->where('order_code', $orderCode)->first();
+
+        if (! $order) {
+            return 'Kode pesanan '.$orderCode.' belum kami temukan. Coba cek lagi kode dari balasan pesanan sebelumnya ya Kak.';
+        }
+
+        $lines = [
+            'Baik Kak, pesanan *'.$order->order_code.'* sudah saya tandai.',
+            '• Item: '.($order->product?->name ?? $order->design?->title ?? 'Desain custom'),
+            '• Jumlah: '.$order->quantity.' unit',
+            '• Status: '.$this->statusLabel($order->status),
+            '• Pembayaran: '.$this->paymentLabel($order->payment_status),
+        ];
+
+        if ($order->requires_dp && ! $order->isPaymentSettled()) {
+            $lines[] = '• DP disyaratkan: Rp '.number_format((float) $order->dp_amount, 0, ',', '.')
+                .' ('.($order->dp_percent ?? Order::DP_MIN_PERCENT).'%)';
+        }
+
+        $lines[] = '';
+        $lines[] = 'Silakan kirim foto bukti transfernya sekarang ya Kak, langsung akan saya cantolkan ke pesanan ini.';
+
+        return implode("\n", $lines);
     }
 
     /**
@@ -238,7 +308,92 @@ class WorkshopAssistant
         $settings = $this->settings();
 
         return 'Pembayaran: '.($settings['dp_policy'] ?? 'Uang muka dan jadwal disepakati langsung dengan bengkel.')."\n"
+            .'Pesanan di atas '.number_format(self::DP_THRESHOLD_UNITS, 0, ',', '.').' unit wajib DP '
+            .Order::DP_MIN_PERCENT.'–'.Order::DP_MAX_PERCENT."%.\n"
             .'Setelah pesanan masuk, kode order akan dicatat dan Pak Darno mengonfirmasi nominal serta jadwalnya.';
+    }
+
+    /**
+     * Apakah jumlah unit ini wajib DP.
+     */
+    public function requiresDownPayment(int $quantity): bool
+    {
+        return $quantity > self::DP_THRESHOLD_UNITS;
+    }
+
+    /**
+     * Rincian syarat DP untuk pelanggan: persen, nominal, dan tahapannya.
+     */
+    public function downPaymentNote(int $quantity, float $unitPrice): string
+    {
+        $percent = Order::DP_MIN_PERCENT;
+        $total = $quantity * $unitPrice;
+        $dp = $total * $percent / 100;
+        $threshold = number_format(self::DP_THRESHOLD_UNITS, 0, ',', '.');
+
+        return implode("\n", [
+            "Karena jumlah pesanannya {$quantity} unit (di atas {$threshold} unit), ada syarat DP dulu ya Kak:",
+            '• Total pesanan: Rp '.number_format($total, 0, ',', '.'),
+            '• DP minimal '.$percent.'–'.Order::DP_MAX_PERCENT.'%: Rp '.number_format($dp, 0, ',', '.'),
+            '• Sisa pelunasan disepakati sebelum kirim',
+            'Status pesanan: menunggu DP. Setelah bukti DP masuk, jadwal produksi baru kami kunci.',
+        ]);
+    }
+
+    /**
+     * Balasan untuk pelanggan yang mengirim foto bukti transfer.
+     *
+     * Bila fotonya tidak dikenali atau tidak terbaca, balasannya tidak butuh
+     * pesanan — jadi pesanan boleh null.
+     *
+     * @param  array<string, mixed>  $reading
+     */
+    public function paymentProofNote(?Order $order, array $reading): string
+    {
+        if (! ($reading['looks_like_transfer_proof'] ?? false)) {
+            return "Terima kasih Kak, tapi gambar itu belum kami kenali sebagai bukti transfer.\n"
+                .'Mohon kirim ulang foto/screenshot bukti transfernya ya (pastikan nominal dan tanggalnya terlihat).';
+        }
+
+        if (! ($reading['is_readable'] ?? false)) {
+            $reason = ! empty($reading['notes']) ? ' ('.$reading['notes'].')' : '';
+
+            return "Terima kasih Kak, bukti transfernya sudah masuk.\n"
+                .'Sayangnya gambarnya masih kurang jelas terbaca'.$reason.".\n"
+                .'Mohon kirim ulang foto yang lebih terang dan tidak terpotong supaya bisa kami cek cepat.';
+        }
+
+        if ($order === null) {
+            return "Terima kasih Kak, bukti transfernya terbaca jelas.\n"
+                .'Tapi saya belum menemukan pesanan aktif yang cocok dari nomor ini. Mohon balas dengan kode pesanannya ya, contoh: pesan ORD-ABC123.';
+        }
+
+        $lines = [
+            'Terima kasih Kak, bukti transfernya sudah kami terima dan sudah saya teruskan ke Pak Darno untuk dicek.',
+            '',
+        ];
+
+        $lines[] = '• Pesanan: '.$order->order_code;
+        if (! empty($reading['amount'])) {
+            $lines[] = '• Nominal terbaca: Rp '.number_format((float) $reading['amount'], 0, ',', '.');
+        }
+        if (! empty($reading['bank'])) {
+            $lines[] = '• Bank: '.$reading['bank'];
+        }
+        if (! empty($reading['transfer_date'])) {
+            $lines[] = '• Tanggal: '.$reading['transfer_date'];
+        }
+        $lines[] = '';
+
+        if ($order->requires_dp && ! $order->isPaymentSettled()) {
+            $lines[] = 'Catatan: DP yang disyaratkan Rp '.number_format((float) $order->dp_amount, 0, ',', '.')
+                .' ('.($order->dp_percent ?? Order::DP_MIN_PERCENT).'% dari Rp '
+                .number_format((float) $order->total_price, 0, ',', '.').').';
+        }
+
+        $lines[] = 'Status: bukti tercatat, menunggu verifikasi Pak Darno. Kami kabari lagi ya Kak begitu sudah dicek.';
+
+        return implode("\n", $lines);
     }
 
     /**
@@ -252,9 +407,11 @@ class WorkshopAssistant
             '• slot — sisa slot produksi hari ini',
             '• pengiriman — kebijakan kirim & garansi',
             '• alamat — lokasi dan jam kerja bengkel',
-            '• bayar — cara pembayaran dan uang muka',
+            '• bayar — cara pembayaran dan syarat DP',
+            '• pesan ORD-XXXXXX — cantolkan bukti transfer ke pesanan',
             '• Kirim deskripsi seperti "vas tinggi 45 cm warna terakota" untuk dibuatkan desain 3D',
             '• Kirim tautan /preview/GD-XXXXXX untuk memesan desain yang sudah ada',
+            '• Kirim foto bukti transfer untuk kami verifikasi',
         ]);
     }
 
@@ -268,10 +425,13 @@ class WorkshopAssistant
             '• slot — kapasitas dan sisa slot hari ini',
             '• rekap — jumlah pesanan per status',
             '• pesanan — antrean pesanan terdekat',
+            '• bayar — pesanan yang menunggu bukti bayar / DP',
             '• order ORD-XXXXXX — detail satu pesanan',
             '• proses ORD-XXXXXX — tandai sedang dikerjakan',
             '• selesai ORD-XXXXXX — tandai selesai',
             '• tolak ORD-XXXXXX — tandai ditolak',
+            '• sudah bayar ORD-XXXXXX — pembayaran sah, DP lolos',
+            '• tolak bayar ORD-XXXXXX — bukti bayar tidak sah',
             '• kapasitas inti 30 — ubah kuota harian tim inti',
             '• kapasitas tetangga 20 — ubah kuota harian perajin tetangga',
         ]);
@@ -310,17 +470,23 @@ class WorkshopAssistant
     public function recap(): string
     {
         $counts = $this->planner->countsByStatus();
-        $activeUnits = Order::query()->whereIn('status', ['pending', 'in_progress'])->sum('quantity');
+        $activeUnits = Order::query()->whereIn('status', Order::ACTIVE_STATUSES)->sum('quantity');
+        $awaitingPayment = Order::query()->where('payment_status', 'awaiting_verification')->count();
         $lines = [
             'Rekap pesanan bengkel',
             '',
             '• Menunggu: '.$counts['pending'].' pesanan',
+            '• Menunggu DP: '.$counts['menunggu_dp'].' pesanan',
             '• Diproses: '.$counts['in_progress'].' pesanan',
             '• Selesai: '.$counts['completed'].' pesanan',
             '• Ditolak: '.$counts['rejected'].' pesanan',
             '',
             'Unit aktif dikerjakan: '.(int) $activeUnits.' unit',
         ];
+
+        if ($awaitingPayment > 0) {
+            $lines[] = 'Bukti bayar perlu dicek: '.$awaitingPayment.' pesanan (kirim "bayar").';
+        }
 
         $upcoming = $this->planner->upcoming(3);
         if ($upcoming !== []) {
@@ -352,6 +518,7 @@ class WorkshopAssistant
             $lines[] = '• '.$order['order_code'].' — '.$order['customer_name'];
             $lines[] = '   '.$this->statusLabel($order['status']).' · '.$order['quantity'].' unit'
                 .' (inti '.$order['core_units'].', tetangga '.$order['neighbor_units'].')'
+                .' · '.$this->paymentLabel($order['payment_status'] ?? 'unpaid')
                 .' · selesai '.($order['finish_date'] ?? 'belum diatur');
         }
 
@@ -374,16 +541,29 @@ class WorkshopAssistant
 
         $item = $order->product?->name ?? $order->design?->title ?? 'Desain custom';
 
-        return implode("\n", [
+        $lines = [
             'Pesanan '.$order->order_code,
             'Pelanggan: '.$order->customer_name.' ('.($order->customer_phone ?? 'tanpa nomor').')',
             'Item: '.$item,
             'Jumlah: '.$order->quantity.' unit · inti '.$order->core_team_units.' · tetangga '.$order->neighbor_units,
-            'Status: '.$this->statusLabel($order->status),
+            'Status pesanan: '.$this->statusLabel($order->status),
+            'Status pembayaran: '.$this->paymentLabel($order->payment_status),
             'Mulai: '.($order->start_date?->format('d-m-Y') ?? 'belum diatur'),
             'Selesai: '.($order->estimated_finish_date?->format('d-m-Y') ?? 'belum diatur'),
             'Catatan kirim: '.$order->warranty_note,
-        ]);
+        ];
+
+        if ($order->requires_dp) {
+            $lines[] = 'Wajib DP: '.($order->dp_percent ?? Order::DP_MIN_PERCENT).'%'
+                .' = Rp '.number_format((float) $order->dp_amount, 0, ',', '.')
+                .' dari total Rp '.number_format((float) $order->total_price, 0, ',', '.');
+        }
+
+        if ($order->payment_note) {
+            $lines[] = 'Catatan pembayaran: '.$order->payment_note;
+        }
+
+        return implode("\n", $lines);
     }
 
     /**
@@ -443,9 +623,106 @@ class WorkshopAssistant
         return null;
     }
 
+    private function detectPaymentAction(string $lowercaseMessage): ?string
+    {
+        foreach (self::PAYMENT_ACTIONS as $keyword => $status) {
+            if (str_contains($lowercaseMessage, $keyword)) {
+                return $status;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Daftar pesanan yang menunggu dicek Pak Darno: bukti bayar dan DP.
+     */
+    public function paymentQueue(): string
+    {
+        $awaiting = Order::query()
+            ->where('payment_status', 'awaiting_verification')
+            ->orderBy('id')
+            ->limit(6)
+            ->get();
+
+        $waitingDp = Order::query()
+            ->where('status', 'menunggu_dp')
+            ->where('payment_status', '!=', 'paid')
+            ->orderBy('id')
+            ->limit(6)
+            ->get();
+
+        if ($awaiting->isEmpty() && $waitingDp->isEmpty()) {
+            return 'Tidak ada bukti bayar atau DP yang menunggu. Semua pembayaran sudah bersih.';
+        }
+
+        $lines = ['Perlu dicek pembayaran', ''];
+
+        if ($awaiting->isNotEmpty()) {
+            $lines[] = 'Bukti bayar masuk (menunggu verifikasi):';
+            foreach ($awaiting as $order) {
+                $lines[] = '• '.$order->order_code.' — '.$order->customer_name
+                    .' · '.$this->paymentLabel($order->payment_status);
+                if ($order->payment_note) {
+                    $lines[] = '   Bacaan AI: '.$order->payment_note;
+                }
+                $lines[] = '   Balas: sudah bayar '.$order->order_code.'  /  tolak bayar '.$order->order_code;
+            }
+            $lines[] = '';
+        }
+
+        if ($waitingDp->isNotEmpty()) {
+            $lines[] = 'Menunggu DP:';
+            foreach ($waitingDp as $order) {
+                $lines[] = '• '.$order->order_code.' — '.$order->customer_name
+                    .' · '.$order->quantity.' unit · DP '.($order->dp_percent ?? Order::DP_MIN_PERCENT).'%'
+                    .' = Rp '.number_format((float) $order->dp_amount, 0, ',', '.');
+            }
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Pak Darno menandai status pembayaran; status pesanan ikut menyesuaikan.
+     */
+    public function updatePaymentStatus(string $orderCode, string $paymentStatus): string
+    {
+        $order = Order::query()->where('order_code', $orderCode)->first();
+
+        if (! $order) {
+            return 'Pesanan '.$orderCode.' tidak ditemukan. Kirim "bayar" untuk melihat daftar yang menunggu.';
+        }
+
+        $fields = ['payment_status' => $paymentStatus];
+
+        if ($paymentStatus === 'paid') {
+            $fields['payment_note'] = trim(($order->payment_note ? $order->payment_note."\n" : '').'Diverifikasi manual oleh Pak Darno.');
+            // Pesanan yang tertahan menunggu DP otomatis lanjut ke antrean produksi.
+            if ($order->status === 'menunggu_dp') {
+                $fields['status'] = 'pending';
+            }
+        }
+
+        $order->update($fields);
+
+        $reply = 'Pesanan '.$order->order_code.' — pembayaran ditandai "'.$this->paymentLabel($paymentStatus).'".';
+
+        if (isset($fields['status'])) {
+            $reply .= "\nKarena DP sudah masuk, status pesanan otomatis berubah dari Menunggu DP menjadi Menunggu.";
+        }
+
+        return $reply.' Dashboard sudah ikut diperbarui.';
+    }
+
     private function statusLabel(string $status): string
     {
         return self::STATUS_LABELS[$status] ?? $status;
+    }
+
+    private function paymentLabel(string $status): string
+    {
+        return self::PAYMENT_LABELS[$status] ?? $status;
     }
 
     /**
