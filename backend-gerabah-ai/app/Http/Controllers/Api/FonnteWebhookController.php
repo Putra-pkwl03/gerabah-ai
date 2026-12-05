@@ -208,8 +208,11 @@ class FonnteWebhookController extends Controller
             'notes' => 'Permintaan pembelian dari katalog WhatsApp ('.$product->slug.'): '.$message,
         ]);
 
+        $priceMessage = (float) $product->price > 0
+            ? 'Harga terbaru: Rp '.number_format((float) $product->price, 0, ',', '.')
+            : 'Harga akan dikonfirmasi oleh bengkel.';
         $reply = "Permintaan {$product->name} dicatat dengan kode order {$order->order_code} (status: pending).\n"
-            .'Harga terbaru: Rp '.number_format((float) $product->price, 0, ',', '.')."\n"
+            .$priceMessage."\n"
             .'Estimasi waktu produksi: '.$product->est_minutes_per_unit." menit\n";
 
         $reply .= $hasCapacity

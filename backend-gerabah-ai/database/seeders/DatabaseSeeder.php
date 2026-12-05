@@ -71,6 +71,8 @@ class DatabaseSeeder extends Seeder
             );
         }
 
+        $this->call(CatalogSeeder::class);
+
         ProductionCapacity::updateOrCreate(
             ['group_code' => 'core_team'],
             ['group_name' => 'Tim inti', 'worker_count' => 3, 'daily_capacity_units' => 25, 'is_active' => true],

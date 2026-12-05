@@ -28,7 +28,7 @@ type PotteryParameters = {
   detail_level?: number;
   profile_points?: { height_ratio: number; radius_ratio: number }[];
 };
-type PotteryViewerProps = { shape?: PotteryShape; color?: string; className?: string; parameters?: PotteryParameters };
+type PotteryViewerProps = { shape?: PotteryShape; color?: string; className?: string; background?: string; parameters?: PotteryParameters };
 
 const profiles: Record<PotteryShape, [number, number][]> = {
   vase: [[0, 0], [0.23, 0.02], [0.37, 0.1], [0.48, 0.32], [0.52, 0.62], [0.44, 0.88], [0.29, 1.08], [0.24, 1.36], [0.27, 1.53], [0.22, 1.55]],
@@ -104,7 +104,7 @@ function Vessel({ shape, color, parameters }: { shape: PotteryShape; color: stri
   </group>;
 }
 
-export default function PotteryViewer({ shape = "vase", color = "#ad563f", className, parameters }: PotteryViewerProps) {
+export default function PotteryViewer({ shape = "vase", color = "#ad563f", className, background = "#e1e9df", parameters }: PotteryViewerProps) {
   const generatedShape = parameters?.shape_type === "kendi"
     ? "kendi"
     : parameters?.shape_type === "mangkuk"
@@ -116,7 +116,7 @@ export default function PotteryViewer({ shape = "vase", color = "#ad563f", class
   return (
     <div className={className} style={{ position: "relative" }}>
       <Canvas shadows dpr={[1, 1.6]} style={{ position: "absolute", inset: 0 }} camera={{ position: [3, 2.25, 4.4], fov: 34 }} aria-label="Model gerabah tiga dimensi, dapat diputar dengan mouse atau sentuhan">
-        <color attach="background" args={["#e1e9df"]} />
+        <color attach="background" args={[background]} />
         <ambientLight intensity={1.05} />
         <directionalLight position={[3, 5, 4]} intensity={2.1} castShadow shadow-mapSize={[1024, 1024]} />
         <directionalLight position={[-3, 1, -3]} intensity={0.7} color="#e4c487" />

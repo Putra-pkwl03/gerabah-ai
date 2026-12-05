@@ -19,7 +19,7 @@ type DashboardSection = (typeof navItems)[number]["id"];
 
 type Capacity = { id: number; group_code: string; group_name: string; worker_count: number; daily_capacity_units: number; used_units: number; used_percent: number };
 type DesignParams = { shape_type?: string; height_cm?: number; diameter_cm?: number; color_hex?: string; neck_ratio?: number; belly_ratio?: number; base_ratio?: number; estimated_price_idr?: number; estimated_minutes_per_unit?: number; craft_notes?: string; [key: string]: unknown };
-type Product = { id: number; slug: string; name: string; category: string; price: string | number; height_cm: string | number | null; diameter_cm: string | number | null; est_minutes_per_unit: number; description: string | null; is_active: boolean; design?: { design_code: string; params_json: DesignParams } | null };
+type Product = { id: number; slug: string; name: string; category: string; price: string | number | null; image_url?: string | null; height_cm: string | number | null; diameter_cm: string | number | null; est_minutes_per_unit: number; description: string | null; is_active: boolean; design?: { design_code: string; params_json: DesignParams } | null };
 type Design = { id: number; design_code: string; source: string; title: string; prompt_text: string | null; params_json: DesignParams; estimated_price: string | number; est_minutes_per_unit: number; is_published_to_catalog: boolean };
 type Order = { id: number; order_code: string; customer_name: string; customer_phone: string | null; quantity: number; core_team_units: number; neighbor_units: number; start_date: string | null; estimated_finish_date: string | null; status: string; notes: string | null; product?: Product | null; design?: Design | null };
 type OverviewData = { metrics: { active_orders: number; units_in_progress: number; saved_designs: number; active_products: number }; capacities: Capacity[]; orders: Order[] };
@@ -29,6 +29,12 @@ const emptyOverview: OverviewData = { metrics: { active_orders: 0, units_in_prog
 
 function statusLabel(status: string) {
   return ({ pending: "Menunggu", in_progress: "Diproses", completed: "Selesai", rejected: "Ditolak" } as Record<string, string>)[status] ?? status;
+}
+
+function productPriceLabel(price: Product["price"]) {
+  return price != null && Number(price) > 0
+    ? `Rp ${Number(price).toLocaleString("id-ID")}`
+    : "Tanya harga";
 }
 
 function designShape(design?: Design | Product["design"]) {
@@ -157,7 +163,7 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
       <button className="button button-dark" type="submit" disabled={busy}><Sparkles size={14} /> {busy ? "AI sedang merancang..." : `Generate dengan ${provider === "groq" ? "Qwen 3.8" : "Gemini Flash Lite"}`} <ArrowRight size={14} /></button><p className="form-notice" aria-live="polite">{notice}</p>
       </form>
       {generated && <form className="publish-form" onSubmit={publish}><h3>Terbitkan ke katalog</h3><div className="form-field"><label htmlFor="publish-name">Nama produk</label><input id="publish-name" value={productName} onChange={(event) => setProductName(event.target.value)} required /></div><div className="form-field"><label htmlFor="publish-price">Harga dasar (Rp)</label><input id="publish-price" type="number" min="0" value={productPrice} onChange={(event) => setProductPrice(Number(event.target.value))} required /></div><button type="submit" disabled={busy}>Terbitkan produk <ArrowUpRight size={13} /></button></form>}
-      <div className="studio-saved-designs"><strong>Produk katalog</strong>{products.slice(0, 4).map((product) => <span key={product.id}>{product.name}<small>Rp {Number(product.price).toLocaleString("id-ID")}</small></span>)}</div>
+      <div className="studio-saved-designs"><strong>Produk katalog</strong>{products.slice(0, 4).map((product) => <span key={product.id}>{product.name}<small>{productPriceLabel(product.price)}</small></span>)}</div>
     </section>
   </div>;
 }
@@ -197,15 +203,15 @@ function Orders({ orders, products, onReload }: { orders: Order[]; products: Pro
   return <><NewOrderForm products={products} onCreated={onReload} /><section className="dash-panel"><div className="dash-panel-heading"><div><h2>Daftar pesanan</h2><p>Jadwal, alokasi, dan status tersimpan</p></div><span className="status-pill"><i /> {orders.length} pesanan</span></div><div className="table-wrap"><table className="data-table"><thead><tr><th>Kode & pelanggan</th><th>Pesanan</th><th>Jadwal selesai</th><th>Alokasi</th><th>Status</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.order_code}</strong><small>{order.customer_name}</small></td><td>{order.product?.name ?? order.design?.title ?? "Desain custom"} · {order.quantity} unit</td><td>{order.estimated_finish_date ?? "Belum diatur"}</td><td>{order.core_team_units} inti · {order.neighbor_units} tetangga</td><td><select className="status-select" value={order.status} aria-label={`Status ${order.order_code}`} onChange={(event) => void updateOrder(order.id, { status: event.target.value })}><option value="pending">Menunggu</option><option value="in_progress">Diproses</option><option value="completed">Selesai</option><option value="rejected">Ditolak</option></select></td></tr>)}</tbody></table></div></section></>;
 }
 
-function ProductRow({ product, onSave }: { product: Product; onSave: (product: Product, values: { name: string; price: number; is_active: boolean }) => Promise<void> }) {
+function ProductRow({ product, onSave }: { product: Product; onSave: (product: Product, values: { name: string; price: number | null; is_active: boolean }) => Promise<void> }) {
   const [name, setName] = useState(product.name);
-  const [price, setPrice] = useState(Number(product.price));
+  const [price, setPrice] = useState(product.price == null ? "" : String(product.price));
   const [active, setActive] = useState(product.is_active);
-  return <tr><td><input className="table-edit-input" value={name} onChange={(event) => setName(event.target.value)} aria-label={`Nama ${product.name}`} /></td><td><input className="table-edit-input price" type="number" min="0" value={price} onChange={(event) => setPrice(Number(event.target.value))} aria-label={`Harga ${product.name}`} /></td><td>{product.design?.design_code ?? "Manual"}</td><td><label className="toggle-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Tayang</label></td><td><button className="table-save" type="button" onClick={() => void onSave(product, { name, price, is_active: active })}><Save size={12} /> Simpan</button></td></tr>;
+  return <tr><td><input className="table-edit-input" value={name} onChange={(event) => setName(event.target.value)} aria-label={`Nama ${product.name}`} /></td><td><input className="table-edit-input price" type="number" min="0" value={price} placeholder="Belum diatur" onChange={(event) => setPrice(event.target.value)} aria-label={`Harga ${product.name}`} /></td><td>{product.design?.design_code ?? "Manual"}</td><td><label className="toggle-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Tayang</label></td><td><button className="table-save" type="button" onClick={() => void onSave(product, { name, price: price === "" ? null : Number(price), is_active: active })}><Save size={12} /> Simpan</button></td></tr>;
 }
 
 function ProductManager({ products, onReload }: { products: Product[]; onReload: () => void }) {
-  async function save(product: Product, values: { name: string; price: number; is_active: boolean }) {
+  async function save(product: Product, values: { name: string; price: number | null; is_active: boolean }) {
     await adminApi(`products/${product.id}`, { method: "PUT", body: JSON.stringify({ ...product, ...values }) });
     onReload();
   }
