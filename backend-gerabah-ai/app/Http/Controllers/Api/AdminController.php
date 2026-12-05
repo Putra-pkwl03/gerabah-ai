@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductionCapacity;
 use App\Models\ShopSetting;
+use App\Services\OrderNotifier;
 use App\Services\WorkshopAssistant;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -233,7 +234,13 @@ class AdminController extends Controller
             $input['dp_amount'] = (float) $order->total_price * $percent / 100;
         }
 
+        $previousStatus = $order->status;
         $order->update($input);
+
+        // Status yang berubah dari dashboard juga mengabari pembeli.
+        if (isset($input['status']) && $input['status'] !== $previousStatus) {
+            app(OrderNotifier::class)->notifyStatus($order->fresh(), $input['status']);
+        }
 
         return response()->json(['data' => $order->fresh()->load(['product', 'design'])]);
     }

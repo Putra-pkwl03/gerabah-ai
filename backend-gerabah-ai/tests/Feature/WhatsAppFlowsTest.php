@@ -486,6 +486,234 @@ class WhatsAppFlowsTest extends TestCase
         $this->assertReplyContains('sudah jadi', '/preview/');
     }
 
+    public function test_admin_gets_a_greeting_with_a_short_briefing(): void
+    {
+        $this->send(self::ADMIN_NUMBER, 'assalamualaikum Pak Darno disini')->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertReplyContains('Waalaikumussalam Pak Darno', 'Pesanan aktif:', 'Ada yang ingin dicek');
+    }
+
+    public function test_admin_can_ask_how_many_people_ordered_today_in_plain_language(): void
+    {
+        $this->makeOrderFor('ORD-TODAY1', 'pending', ['customer_name' => 'Dina', 'customer_phone' => '6281111111111', 'quantity' => 2]);
+        $this->makeOrderFor('ORD-TODAY2', 'completed', ['customer_name' => 'Dina', 'customer_phone' => '6281111111111', 'quantity' => 1]);
+        $this->makeOrderFor('ORD-TODAY3', 'pending', ['customer_name' => 'Rani', 'customer_phone' => '6281222222222', 'quantity' => 4]);
+
+        $this->send(self::ADMIN_NUMBER, 'sudah laku berapa ya atau sudah berapa orang yg pesen')
+            ->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertReplyContains('hari ini', '3 pesanan', '2 orang', 'total 7 unit');
+    }
+
+    public function test_env_admin_number_still_works_when_database_setting_is_stale(): void
+    {
+        config(['services.fonnte.admin_number' => '6281222222222']);
+        ShopSetting::query()->where('key', 'admin_wa_number')->update(['value' => '6281333333333']);
+
+        $this->send('6281222222222', 'sudah laku berapa ya hari ini?')
+            ->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertReplyContains('hari ini', 'belum ada pesanan baru');
+    }
+
+    public function test_admin_unknown_question_gets_an_admin_fallback_not_a_customer_reply(): void
+    {
+        $this->send(self::ADMIN_NUMBER, 'bisa bantu saya sebentar?')
+            ->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertReplyContains('Siap, Pak.', 'berapa orang pesan hari ini');
+        $messages = Http::recorded()->map(fn (array $pair): string => (string) ($pair[0]['message'] ?? ''))->all();
+        $this->assertStringNotContainsString('Halo Kak', implode("\n", $messages));
+    }
+
+    public function test_admin_can_ask_for_a_priority_briefing(): void
+    {
+        Order::query()->create([
+            'order_code' => 'ORD-BRIEF1', 'customer_name' => 'Rani',
+            'quantity' => 3, 'core_team_units' => 3,
+            'start_date' => today()->toDateString(),
+            'estimated_finish_date' => today()->addDay()->toDateString(),
+            'status' => 'in_progress', 'payment_status' => 'awaiting_verification',
+            'warranty_note' => 'Tanpa garansi pecah.',
+        ]);
+
+        $this->send(self::ADMIN_NUMBER, 'pak apa yang harus saya kerjakan hari ini?')->assertOk();
+
+        $this->assertReplyContains('Briefing hari ini', 'Cek 1 bukti bayar', 'ORD-BRIEF1');
+    }
+
+    public function test_admin_can_send_a_free_form_message_to_a_customer(): void
+    {
+        $product = Product::query()->create([
+            'slug' => 'vas-notif', 'name' => 'Vas Notif', 'category' => 'Vas bunga',
+            'price' => 200000, 'est_minutes_per_unit' => 60,
+            'description' => 'Vas uji notifikasi.', 'is_active' => true,
+        ]);
+        Order::query()->create([
+            'order_code' => 'ORD-CUST01', 'customer_name' => 'Dina',
+            'customer_phone' => '6285111111111',
+            'product_id' => $product->id, 'quantity' => 2,
+            'core_team_units' => 2, 'start_date' => today()->toDateString(),
+            'estimated_finish_date' => today()->addDays(3)->toDateString(),
+            'status' => 'in_progress', 'warranty_note' => 'Tanpa garansi pecah.',
+        ]);
+
+        $this->send(self::ADMIN_NUMBER, 'kabari pembeli ORD-CUST01 bahwa pesanannya besok sudah bisa diambil')
+            ->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertReplyContains('Terkirim ke 6285111111111');
+
+        Http::assertSent(fn ($request): bool => $request['target'] === '6285111111111'
+            && str_contains($request['message'], 'pesanannya besok sudah bisa diambil')
+            && str_contains($request['message'], 'ORD-CUST01'));
+    }
+
+    public function test_customer_is_notified_automatically_when_the_order_is_completed(): void
+    {
+        $this->makeOrderFor('ORD-DONE01', 'in_progress');
+
+        $this->send(self::ADMIN_NUMBER, 'selesai ORD-DONE01')->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertDatabaseHas('orders', ['order_code' => 'ORD-DONE01', 'status' => 'completed', 'notified_status' => 'completed']);
+
+        Http::assertSent(fn ($request): bool => $request['target'] === '6285111111111'
+            && str_contains($request['message'], 'sudah selesai dikerjakan')
+            && str_contains($request['message'], 'ORD-DONE01')
+            && str_contains($request['message'], 'Tanpa garansi pecah selama pengiriman.'));
+    }
+
+    public function test_completion_notification_is_not_sent_twice(): void
+    {
+        $this->makeOrderFor('ORD-DONE02', 'in_progress');
+
+        $this->send(self::ADMIN_NUMBER, 'selesai ORD-DONE02')->assertOk();
+        $firstCount = Http::recorded()->filter(
+            fn (array $pair): bool => ($pair[0]->data()['target'] ?? null) === '6285111111111'
+        )->count();
+
+        // Menekan status yang sama lagi tidak boleh mengirim ulang.
+        $this->send(self::ADMIN_NUMBER, 'selesai ORD-DONE02')->assertOk();
+        $secondCount = Http::recorded()->filter(
+            fn (array $pair): bool => ($pair[0]->data()['target'] ?? null) === '6285111111111'
+        )->count();
+
+        $this->assertSame($firstCount, $secondCount, 'Pemberitahuan selesai tidak boleh dikirim dua kali.');
+    }
+
+    public function test_admin_is_notified_when_a_payment_proof_arrives(): void
+    {
+        config(['services.gemini.api_key' => 'test-gemini-key', 'services.gemini.model' => 'test-model']);
+
+        $this->makeOrderFor('ORD-PROOF9', 'menunggu_dp', [
+            'payment_status' => 'unpaid',
+            'requires_dp' => true,
+            'dp_percent' => 50,
+            'total_price' => 180000000,
+            'dp_amount' => 90000000,
+        ]);
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://example.test/bukti2.jpg' => Http::response('bytes', 200, ['Content-Type' => 'image/jpeg']),
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode([
+                        'is_readable' => true,
+                        'looks_like_transfer_proof' => true,
+                        'amount' => 90000000,
+                        'bank' => 'BCA',
+                        'confidence' => 'high',
+                        'notes' => 'Terbaca jelas.',
+                    ])]]],
+                ]],
+            ]),
+        ]);
+
+        $this->postJson('/api/webhook/whatsapp?key=test-webhook-secret', [
+            'sender' => self::CUSTOMER_NUMBER,
+            'message' => 'bukti DP pesanan ORD-PROOF9',
+            'url' => 'https://example.test/bukti2.jpg',
+        ])->assertOk()->assertJson(['status' => 'replied']);
+
+        // Pak Darno menerima ringkasan + perintah balasan cepat.
+        Http::assertSent(fn ($request): bool => ($request['target'] ?? null) === self::ADMIN_NUMBER
+            && str_contains((string) ($request['message'] ?? ''), 'Bukti bayar baru masuk')
+            && str_contains((string) ($request['message'] ?? ''), 'ORD-PROOF9')
+            && str_contains((string) ($request['message'] ?? ''), 'sudah bayar ORD-PROOF9'));
+
+        // Pembeli juga menerima konfirmasi bahwa buktinya sudah masuk.
+        Http::assertSent(fn ($request): bool => ($request['target'] ?? null) === self::CUSTOMER_NUMBER
+            && str_contains((string) ($request['message'] ?? ''), 'Bukti transfernya sudah kami terima'));
+    }
+
+    public function test_image_only_webhook_payload_is_treated_as_a_payment_proof(): void
+    {
+        config(['services.gemini.api_key' => 'test-gemini-key', 'services.gemini.model' => 'test-model']);
+
+        $this->makeOrderFor('ORD-IMG001', 'pending');
+
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+            'https://example.test/img.jpg' => Http::response('bytes', 200, ['Content-Type' => 'image/jpeg']),
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode([
+                        'is_readable' => true,
+                        'looks_like_transfer_proof' => true,
+                        'amount' => 400000,
+                        'bank' => 'BCA',
+                        'confidence' => 'high',
+                        'notes' => 'Jelas.',
+                    ])]]],
+                ]],
+            ]),
+        ]);
+
+        // Fonnte mengirim gambar tanpa teks sama sekali.
+        $this->postJson('/api/webhook/whatsapp?key=test-webhook-secret', [
+            'sender' => self::CUSTOMER_NUMBER,
+            'message' => '',
+            'url' => 'https://example.test/img.jpg',
+            'extension' => 'jpg',
+        ])->assertOk()->assertJson(['status' => 'replied']);
+
+        $this->assertDatabaseHas('orders', [
+            'order_code' => 'ORD-IMG001',
+            'payment_status' => 'awaiting_verification',
+            'payment_proof_url' => 'https://example.test/img.jpg',
+        ]);
+    }
+
+    /**
+     * Buat satu pesanan milik nomor pelanggan uji.
+     *
+     * @param  array<string, mixed>  $overrides
+     */
+    private function makeOrderFor(string $code, string $status, array $overrides = []): Order
+    {
+        $product = Product::query()->firstOrCreate(
+            ['slug' => 'produk-uji'],
+            [
+                'name' => 'Produk Uji', 'category' => 'Vas bunga',
+                'price' => 200000, 'est_minutes_per_unit' => 60,
+                'description' => 'Produk untuk pengujian.', 'is_active' => true,
+            ],
+        );
+
+        return Order::query()->create(array_merge([
+            'order_code' => $code,
+            'customer_name' => 'Dina',
+            'customer_phone' => self::CUSTOMER_NUMBER,
+            'product_id' => $product->id,
+            'quantity' => 2,
+            'core_team_units' => 2,
+            'start_date' => today()->toDateString(),
+            'estimated_finish_date' => today()->addDays(3)->toDateString(),
+            'status' => $status,
+            'warranty_note' => 'Tanpa garansi pecah selama pengiriman.',
+        ], $overrides));
+    }
+
     private function designParameters(): array
     {
         return [
