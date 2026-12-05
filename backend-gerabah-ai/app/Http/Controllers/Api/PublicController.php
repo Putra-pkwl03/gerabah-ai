@@ -14,6 +14,8 @@ class PublicController extends Controller
         $products = Product::query()
             ->with('design')
             ->where('is_active', true)
+            ->orderByRaw('CASE WHEN image_url IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('image_url')
             ->orderBy('name')
             ->get();
 

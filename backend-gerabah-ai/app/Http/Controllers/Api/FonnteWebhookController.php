@@ -353,12 +353,15 @@ class FonnteWebhookController extends Controller
             ...$payment['fields'],
         ]);
 
+        $priceMessage = $unitPrice > 0
+            ? '• Harga terbaru: Rp '.number_format($unitPrice, 0, ',', '.').' per unit'
+            : '• Harga akan dikonfirmasi oleh bengkel.';
         $lines = [
             'Terima kasih Kak 🙏 Pesanan *'.$product->name.'* sudah kami catat.',
             '',
             '• Kode pesanan: *'.$order->order_code.'*',
             '• Jumlah: '.$quantity.' unit',
-            '• Harga: Rp '.number_format($unitPrice, 0, ',', '.').' per unit',
+            $priceMessage,
             '• Estimasi produksi: '.$product->est_minutes_per_unit.' menit/unit',
             '• '.$this->planner->splitNote($plan),
         ];

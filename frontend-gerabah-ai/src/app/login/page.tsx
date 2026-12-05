@@ -2,6 +2,7 @@
 
 import type { FormEvent } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, KeyRound } from "lucide-react";
@@ -35,21 +36,37 @@ export default function LoginPage() {
   }
 
   return <main className="login-page">
-    <Link className="login-back" href="/"><ArrowLeft size={14} /> Kembali ke beranda</Link>
-    <section className="login-panel">
-      <div className="login-mark">D</div>
-      <p className="eyebrow">Ruang kerja bengkel</p>
-      <h1>Selamat datang,<br /><em>Pak Darno.</em></h1>
-      <p className="login-description">Masuk untuk mengelola desain, katalog, pesanan, dan kapasitas bengkel.</p>
-      <form className="login-form" onSubmit={submit}>
-        <label htmlFor="admin-email">Email</label>
-        <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
-        <label htmlFor="admin-password">Password</label>
-        <input id="admin-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
-        {error && <p className="login-error" role="alert">{error}</p>}
-        <button className="button button-dark" type="submit" disabled={loading}>{loading ? "Memeriksa akses..." : "Masuk ke dashboard"} {loading ? <KeyRound size={15} /> : <ArrowRight size={15} />}</button>
-      </form>
-      <p className="login-footnote">Akses khusus pemilik bengkel</p>
-    </section>
+    <div className="login-shell">
+      <aside className="login-aside" aria-label="Tentang Gerabah Darno">
+        <Image className="login-aside-photo" src="/hero/bengkel-karya.png" alt="" aria-hidden="true" fill priority sizes="(max-width: 760px) 100vw, 54vw" />
+        <Link className="login-brand" href="/" aria-label="Gerabah Darno, kembali ke beranda">
+          <Image className="login-brand-logo" src="/logo.png" alt="" aria-hidden="true" width={52} height={52} />
+          <span className="login-brand-name">GERABAH DARNO<small>KASONGAN, BANTUL</small></span>
+        </Link>
+        <div className="login-aside-copy">
+          <span className="login-aside-kicker"><span /> RUANG KERJA PERAJIN</span>
+          <h2>Tradisi yang terus <em>bertumbuh.</em></h2>
+          <p>Ruang untuk merawat desain, pesanan, dan cerita di balik setiap karya gerabah.</p>
+        </div>
+        <div className="login-aside-footer"><span>DIBUAT DENGAN KETELATENAN</span><span>01 — 03</span></div>
+      </aside>
+      <section className="login-panel">
+        <Link className="login-back" href="/"><ArrowLeft size={14} /> Kembali ke beranda</Link>
+        <div className="login-content">
+          <p className="eyebrow">Ruang kerja bengkel</p>
+          <h1>Selamat datang,<br /><em>Pak Darno.</em></h1>
+          <p className="login-description">Masuk untuk mengelola desain, katalog, pesanan, dan kapasitas bengkel.</p>
+          <form className="login-form" onSubmit={submit}>
+            <label htmlFor="admin-email">Email</label>
+            <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
+            <label htmlFor="admin-password">Password</label>
+            <input id="admin-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+            {error && <p className="login-error" role="alert">{error}</p>}
+            <button className="button button-dark" type="submit" disabled={loading}>{loading ? "Memeriksa akses..." : "Masuk ke dashboard"} {loading ? <KeyRound size={15} /> : <ArrowRight size={15} />}</button>
+          </form>
+          <p className="login-footnote">Akses khusus pemilik bengkel</p>
+        </div>
+      </section>
+    </div>
   </main>;
 }

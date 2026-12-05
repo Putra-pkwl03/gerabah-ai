@@ -10,7 +10,7 @@ class Product extends Model
 {
     protected $fillable = [
         'design_3d_id', 'slug', 'name', 'category', 'price', 'height_cm',
-        'diameter_cm', 'est_minutes_per_unit', 'description', 'is_active',
+        'diameter_cm', 'est_minutes_per_unit', 'description', 'image_url', 'is_active',
     ];
 
     protected function casts(): array

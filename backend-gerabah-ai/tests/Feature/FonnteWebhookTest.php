@@ -241,6 +241,37 @@ class FonnteWebhookTest extends TestCase
         );
     }
 
+    public function test_it_does_not_quote_a_zero_price_for_catalog_products_without_a_price(): void
+    {
+        config([
+            'services.fonnte.token' => 'test-token',
+            'services.fonnte.webhook_secret' => 'test-webhook-secret',
+            'services.fonnte.device_number' => '6285000000000',
+        ]);
+
+        Product::query()->create([
+            'slug' => 'pot-tabung-membulat',
+            'name' => 'Pot Tabung Membulat',
+            'category' => 'Pot gerabah',
+            'price' => null,
+            'image_url' => '/products/01_pot_tabung_membulat.png',
+            'est_minutes_per_unit' => 60,
+            'is_active' => true,
+        ]);
+        Http::fake(['https://api.fonnte.com/send' => Http::response(['status' => true], 200)]);
+
+        $this->postJson('/api/webhook/whatsapp?key=test-webhook-secret', [
+            'sender' => '6285111111111',
+            'name' => 'Dina',
+            'message' => "Saya ingin membeli Pot Tabung Membulat.\nSlug produk: pot-tabung-membulat\nHarga katalog: konfirmasi ke bengkel",
+        ])->assertOk()->assertJson(['status' => 'replied']);
+
+        Http::assertSent(fn (ClientRequest $request): bool => $request->url() === 'https://api.fonnte.com/send'
+            && str_contains($request['message'], 'Harga akan dikonfirmasi oleh bengkel.')
+            && ! str_contains($request['message'], 'Rp 0')
+        );
+    }
+
     private function designParameters(): array
     {
         return [

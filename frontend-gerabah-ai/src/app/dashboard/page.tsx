@@ -1,10 +1,11 @@
 "use client";
 
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, Check, CircleHelp, ClipboardList, LayoutDashboard, LogOut, Palette, Save, Settings2, Sparkles } from "lucide-react";
+import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, CalendarDays, Check, ChevronDown, ClipboardList, LayoutDashboard, LogOut, MapPin, MessageCircle, PackageCheck, Palette, Save, Settings2, ShieldCheck, Sparkles, Store, WalletCards, type LucideIcon } from "lucide-react";
 import PotteryViewer from "@/components/pottery-viewer";
 import { adminApi } from "@/lib/admin-api";
 
@@ -19,7 +20,7 @@ type DashboardSection = (typeof navItems)[number]["id"];
 
 type Capacity = { id: number; group_code: string; group_name: string; worker_count: number; daily_capacity_units: number; used_units: number; used_percent: number };
 type DesignParams = { shape_type?: string; height_cm?: number; diameter_cm?: number; color_hex?: string; neck_ratio?: number; belly_ratio?: number; base_ratio?: number; estimated_price_idr?: number; estimated_minutes_per_unit?: number; craft_notes?: string; [key: string]: unknown };
-type Product = { id: number; slug: string; name: string; category: string; price: string | number; height_cm: string | number | null; diameter_cm: string | number | null; est_minutes_per_unit: number; description: string | null; is_active: boolean; design?: { design_code: string; params_json: DesignParams } | null };
+type Product = { id: number; slug: string; name: string; category: string; price: string | number | null; image_url?: string | null; height_cm: string | number | null; diameter_cm: string | number | null; est_minutes_per_unit: number; description: string | null; is_active: boolean; design?: { design_code: string; params_json: DesignParams } | null };
 type Design = { id: number; design_code: string; source: string; title: string; prompt_text: string | null; params_json: DesignParams; estimated_price: string | number; est_minutes_per_unit: number; is_published_to_catalog: boolean };
 type Order = { id: number; order_code: string; customer_name: string; customer_phone: string | null; quantity: number; core_team_units: number; neighbor_units: number; start_date: string | null; estimated_finish_date: string | null; status: string; notes: string | null; payment_status: string; payment_note: string | null; payment_proof_url: string | null; requires_dp: boolean; dp_percent: number | null; total_price: string | number | null; dp_amount: string | number | null; product?: Product | null; design?: Design | null };
 type OverviewData = { metrics: { active_orders: number; units_in_progress: number; saved_designs: number; active_products: number; awaiting_payment?: number; waiting_dp?: number }; capacities: Capacity[]; orders: Order[] };
@@ -39,6 +40,12 @@ function rupiah(value: string | number | null | undefined) {
   return `Rp ${Number(value ?? 0).toLocaleString("id-ID")}`;
 }
 
+function productPriceLabel(price: Product["price"]) {
+  return price != null && Number(price) > 0
+    ? `Rp ${Number(price).toLocaleString("id-ID")}`
+    : "Tanya harga";
+}
+
 function designShape(design?: Design | Product["design"]) {
   const shape = design?.params_json?.shape_type;
   if (shape === "kendi") return "silhouette-round";
@@ -48,13 +55,30 @@ function designShape(design?: Design | Product["design"]) {
 
 function PageHeading({ section, onNewOrder }: { section: DashboardSection; onNewOrder: () => void }) {
   const titles: Record<DashboardSection, [string, string]> = {
-    overview: ["Selamat pagi, Pak Darno", "Kamis, 4 Desember 2026 · Bengkel Kasongan"],
+    overview: ["Selamat datang, Pak Darno", "Ringkasan pesanan, kapasitas, dan aktivitas bengkel Kasongan."],
     studio: ["Studio ide 3D", "Bentuk baru dimulai dari bayangan di kepala."],
     gallery: ["Galeri desain", "Semua bentuk dari studio dan permintaan pelanggan."],
     orders: ["Pesanan & jadwal", "Pantau proses kerja dan rencana selesai."],
     settings: ["Aturan bengkel", "Info yang digunakan pada katalog dan komunikasi pelanggan."],
   };
-  return <div className="dash-page-heading"><div><p>{titles[section][1]}</p><h1>{titles[section][0]}</h1></div>{section === "overview" && <button className="button button-dark" type="button" onClick={onNewOrder}><ClipboardList size={14} /> Catat pesanan <ArrowRight size={14} /></button>}</div>;
+  const Icon = navItems.find((item) => item.id === section)?.icon ?? LayoutDashboard;
+  return <div className="dash-page-heading">
+    <div className="dash-heading-copy">
+      <span className="dash-heading-icon"><Icon size={19} strokeWidth={1.7} aria-hidden="true" /></span>
+      <div><p>{titles[section][1]}</p><h1>{titles[section][0]}</h1></div>
+    </div>
+    {section === "overview" && <button className="button button-dark" type="button" onClick={onNewOrder}><ClipboardList size={14} /> Catat pesanan <ArrowRight size={14} /></button>}
+  </div>;
+}
+
+function PanelHeading({ icon: Icon, title, description, trailing }: { icon: LucideIcon; title: string; description?: string; trailing?: ReactNode }) {
+  return <div className="dash-panel-heading">
+    <div className="dash-panel-title">
+      <span className="dash-panel-icon"><Icon size={16} strokeWidth={1.8} aria-hidden="true" /></span>
+      <div><h2>{title}</h2>{description && <p>{description}</p>}</div>
+    </div>
+    {trailing && <div className="dash-panel-trailing">{trailing}</div>}
+  </div>;
 }
 
 function CapacityRow({ capacity, onSave }: { capacity: Capacity; onSave: (id: number, units: number) => Promise<void> }) {
@@ -89,24 +113,24 @@ function Overview({ data, onOpenOrders, onSaveCapacity }: { data: OverviewData; 
   const utilization = capacityTotal ? Math.min(100, Math.round((usedTotal / capacityTotal) * 100)) : 0;
   return <>
     <div className="metric-grid">
-      <article className="metric-card"><div className="metric-label">Pesanan aktif <ClipboardList size={14} /></div><div className="metric-value">{data.metrics.active_orders.toString().padStart(2, "0")} <small>pesanan</small></div><div className="metric-trend">Dari database bengkel</div></article>
-      <article className="metric-card"><div className="metric-label">Unit dalam proses <Boxes size={14} /></div><div className="metric-value">{data.metrics.units_in_progress} <small>unit</small></div><div className="metric-trend">Tim inti & perajin tetangga</div></article>
-      <article className="metric-card"><div className="metric-label">Kapasitas hari ini <LayoutDashboard size={14} /></div><div className="metric-value">{utilization}<small>% terpakai</small></div><div className="metric-trend">{usedTotal} dari {capacityTotal} unit</div></article>
-      <article className="metric-card"><div className="metric-label">Desain tersimpan <Palette size={14} /></div><div className="metric-value">{data.metrics.saved_designs} <small>desain</small></div><div className="metric-trend">{data.metrics.active_products} produk aktif</div></article>
-      <article className="metric-card"><div className="metric-label">Perlu dicek bayar <CircleHelp size={14} /></div><div className="metric-value">{data.metrics.awaiting_payment ?? 0} <small>bukti</small></div><div className="metric-trend">{data.metrics.waiting_dp ?? 0} pesanan menunggu DP</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Pesanan aktif</span><span className="metric-icon"><ClipboardList size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.active_orders.toString().padStart(2, "0")} <small>pesanan</small></div><div className="metric-trend">Pesanan yang masih berjalan</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Unit dalam proses</span><span className="metric-icon"><Boxes size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.units_in_progress} <small>unit</small></div><div className="metric-trend">Tim inti & perajin tetangga</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Kapasitas hari ini</span><span className="metric-icon"><LayoutDashboard size={16} aria-hidden="true" /></span></div><div className="metric-value">{utilization}<small>% terpakai</small></div><div className="metric-trend">{usedTotal} dari {capacityTotal} unit</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Desain tersimpan</span><span className="metric-icon"><Palette size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.saved_designs} <small>desain</small></div><div className="metric-trend">{data.metrics.active_products} produk aktif</div></article>
+      <article className="metric-card"><div className="metric-label"><span>Perlu dicek bayar</span><span className="metric-icon"><WalletCards size={16} aria-hidden="true" /></span></div><div className="metric-value">{data.metrics.awaiting_payment ?? 0} <small>bukti</small></div><div className="metric-trend">{data.metrics.waiting_dp ?? 0} pesanan menunggu DP</div></article>
     </div>
     <div className="dashboard-columns">
       <section className="dash-panel">
-        <div className="dash-panel-heading"><div><h2>Kapasitas produksi</h2><p>Edit kuota harian per tim</p></div><span className="status-pill">{data.capacities.length} kelompok</span></div>
+        <PanelHeading icon={LayoutDashboard} title="Kapasitas produksi" description="Edit kuota harian per tim" trailing={<span className="status-pill">{data.capacities.length} kelompok</span>} />
         <div className="capacity-list">{data.capacities.map((capacity) => <CapacityRow key={capacity.id} capacity={capacity} onSave={onSaveCapacity} />)}</div>
-        <div className="dash-panel-heading"><div><h2>Pesanan mendatang</h2><p>Jadwal kerja terdekat</p></div><button type="button" onClick={onOpenOrders}>Lihat semua <ArrowRight size={12} /></button></div>
+        <PanelHeading icon={CalendarDays} title="Pesanan mendatang" description="Jadwal kerja terdekat" trailing={<button type="button" onClick={onOpenOrders}>Lihat semua <ArrowRight size={12} /></button>} />
         <div className="order-list">{data.orders.slice(0, 3).map((order) => <OrderRow key={order.id} order={order} />)}</div>
       </section>
       <section className="dash-panel">
-        <div className="dash-panel-heading"><div><h2>Antrean pesanan</h2><p>Yang perlu diperhatikan</p></div><span className="status-pill"><i /> {data.orders.length} terjadwal</span></div>
+        <PanelHeading icon={ClipboardList} title="Antrean pesanan" description="Yang perlu diperhatikan" trailing={<span className="status-pill"><i /> {data.orders.length} terjadwal</span>} />
         <div className="order-list">{data.orders.slice(0, 5).map((order) => <OrderRow key={order.id} order={order} />)}</div>
-        <div className="dash-panel-heading"><div><h2>Catatan bengkel</h2><p>Pengingat hari ini</p></div><CircleHelp size={15} color="#758279" /></div>
-        <div className="order-list"><div className="order-row"><div><strong>Pengiriman tanpa garansi pecah</strong><small>Pastikan pelanggan menerima informasi ini.</small></div><ArrowUpRight size={14} color="#849087" /></div></div>
+        <PanelHeading icon={ShieldCheck} title="Catatan bengkel" description="Pengingat untuk pesanan" />
+        <div className="order-list"><div className="order-row workshop-reminder"><div><strong>Pengiriman tanpa garansi pecah</strong><small>Pastikan pelanggan menerima informasi ini.</small></div><ArrowUpRight size={14} aria-hidden="true" /></div></div>
       </section>
     </div>
   </>;
@@ -155,10 +179,16 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
     }
   }
   return <div className="studio-layout">
-    <section className="studio-viewer"><div className="studio-viewer-head"><span>{generated ? `DESAIN ${generated.design_code}` : "PRATINJAU 3D · PUTAR UNTUK MELIHAT"}</span><span>01 / 01</span></div><PotteryViewer className="studio-viewer-canvas" shape={shape} color={color} parameters={generated?.params_json} /></section>
+    <section className="studio-viewer">
+      <div className="studio-viewer-head">
+        <div className="studio-viewer-title"><span className="studio-viewer-icon"><Boxes size={16} aria-hidden="true" /></span><span><strong>Pratinjau 3D</strong><small>{generated ? `Desain ${generated.design_code}` : "Putar untuk melihat dari berbagai sudut"}</small></span></div>
+        <span className="studio-viewer-state"><i /> Interaktif</span>
+      </div>
+      <PotteryViewer className="studio-viewer-canvas" shape={shape} color={color} parameters={generated?.params_json} />
+    </section>
     <section className="studio-form">
       <form className="studio-generate-form" onSubmit={previewDesign}>
-      <h2>Rancang bentuk</h2>
+      <div className="studio-section-heading"><span className="studio-section-icon"><Sparkles size={16} aria-hidden="true" /></span><div><h2>Rancang bentuk</h2><p>Mulai dari ide, lalu sesuaikan detail gerabahnya.</p></div></div>
       <div className="form-field"><label htmlFor="design-prompt">Catatan desain</label><textarea id="design-prompt" required minLength={8} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Contoh: vas tinggi dengan bahu membulat..." /></div>
       <div className="form-field"><label htmlFor="studio-provider">Mesin desain AI</label><select id="studio-provider" value={provider} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="groq">Groq · Qwen 3.8 27B</option><option value="gemini">Gemini · Flash Lite</option></select></div>
       <div className="form-field"><label htmlFor="design-shape">Siluet</label><select id="design-shape" value={shape} onChange={(event) => setShape(event.target.value as typeof shape)}><option value="vase">Vas ramping</option><option value="kendi">Kendi bulat</option><option value="bowl">Mangkuk lebar</option></select></div>
@@ -166,14 +196,22 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
       <div className="form-field"><label htmlFor="design-color">Warna tanah</label><div className="color-control"><input id="design-color" type="color" value={color} onChange={(event) => setColor(event.target.value)} /><span>{color.toUpperCase()}</span></div></div>
       <button className="button button-dark" type="submit" disabled={busy}><Sparkles size={14} /> {busy ? "AI sedang merancang..." : `Generate dengan ${provider === "groq" ? "Qwen 3.8" : "Gemini Flash Lite"}`} <ArrowRight size={14} /></button><p className="form-notice" aria-live="polite">{notice}</p>
       </form>
-      {generated && <form className="publish-form" onSubmit={publish}><h3>Terbitkan ke katalog</h3><div className="form-field"><label htmlFor="publish-name">Nama produk</label><input id="publish-name" value={productName} onChange={(event) => setProductName(event.target.value)} required /></div><div className="form-field"><label htmlFor="publish-price">Harga dasar (Rp)</label><input id="publish-price" type="number" min="0" value={productPrice} onChange={(event) => setProductPrice(Number(event.target.value))} required /></div><button type="submit" disabled={busy}>Terbitkan produk <ArrowUpRight size={13} /></button></form>}
-      <div className="studio-saved-designs"><strong>Produk katalog</strong>{products.slice(0, 4).map((product) => <span key={product.id}>{product.name}<small>Rp {Number(product.price).toLocaleString("id-ID")}</small></span>)}</div>
+      {generated && <form className="publish-form" onSubmit={publish}><div className="studio-section-heading"><span className="studio-section-icon"><PackageCheck size={16} aria-hidden="true" /></span><div><h3>Terbitkan ke katalog</h3><p>Jadikan rancangan ini produk bengkel.</p></div></div><div className="form-field"><label htmlFor="publish-name">Nama produk</label><input id="publish-name" value={productName} onChange={(event) => setProductName(event.target.value)} required /></div><div className="form-field"><label htmlFor="publish-price">Harga dasar (Rp)</label><input id="publish-price" type="number" min="0" value={productPrice} onChange={(event) => setProductPrice(Number(event.target.value))} required /></div><button type="submit" disabled={busy}>Terbitkan produk <ArrowUpRight size={13} /></button></form>}
+      <div className="studio-saved-designs"><div className="studio-saved-heading"><Palette size={15} aria-hidden="true" /><strong>Produk katalog</strong></div>{products.slice(0, 4).map((product) => <span key={product.id}>{product.name}<small>{productPriceLabel(product.price)}</small></span>)}</div>
     </section>
   </div>;
 }
 
 function Gallery({ designs }: { designs: Design[] }) {
-  return <div className="gallery-grid">{designs.map((design) => <article className="gallery-item" key={design.id}><div className={`gallery-swatch ${designShape(design)}`}><PotteryViewer className="gallery-model" parameters={design.params_json} /></div><h3>{design.title}</h3><p>{design.source} · {design.design_code}</p><Link href={`/preview/${design.design_code}`}>Buka desain <ArrowUpRight size={12} /></Link></article>)}</div>;
+  return <section className="dash-panel gallery-panel">
+    <PanelHeading icon={Palette} title="Rancangan tersimpan" description="Karya dari studio dan permintaan pelanggan." trailing={<span className="status-pill">{designs.length} desain</span>} />
+    {designs.length ? <div className="gallery-grid">{designs.map((design) => <article className="gallery-item" key={design.id}>
+      <div className={`gallery-swatch ${designShape(design)}`}><span className="gallery-design-code">{design.design_code}</span><PotteryViewer className="gallery-model" parameters={design.params_json} /></div>
+      <div className="gallery-item-meta"><span>{design.source}</span><span>{design.est_minutes_per_unit} menit/unit</span></div>
+      <h3>{design.title}</h3>
+      <Link className="gallery-link" href={`/preview/${design.design_code}`}>Lihat rancangan <ArrowUpRight size={13} aria-hidden="true" /></Link>
+    </article>)}</div> : <div className="dashboard-empty"><span className="dashboard-empty-icon"><Palette size={19} aria-hidden="true" /></span><strong>Belum ada rancangan tersimpan</strong><p>Desain yang dibuat melalui studio akan muncul di sini.</p></div>}
+  </section>;
 }
 
 function NewOrderForm({ products, onCreated }: { products: Product[]; onCreated: () => void }) {
@@ -196,7 +234,7 @@ function NewOrderForm({ products, onCreated }: { products: Product[]; onCreated:
       setMessage(reason instanceof Error ? reason.message : "Pesanan belum tersimpan.");
     }
   }
-  return <details className="new-order-details"><summary>Catat pesanan manual</summary><form className="new-order-form" onSubmit={createOrder}><div className="form-field"><label htmlFor="order-customer">Nama pelanggan</label><input id="order-customer" required value={customer} onChange={(event) => setCustomer(event.target.value)} /></div><div className="form-field"><label htmlFor="order-phone">Nomor telepon</label><input id="order-phone" value={phone} onChange={(event) => setPhone(event.target.value)} /></div><div className="form-field"><label htmlFor="order-product">Produk</label><select id="order-product" required value={productId} onChange={(event) => setProductId(event.target.value)}><option value="">Pilih produk</option>{products.filter((product) => product.is_active).map((product) => <option value={product.id} key={product.id}>{product.name}</option>)}</select></div><div className="form-field"><label htmlFor="order-quantity">Jumlah unit</label><input id="order-quantity" type="number" min="1" value={quantity} onChange={(event) => { const next = Number(event.target.value); setQuantity(next); setCore(next - neighbors); }} /></div><div className="form-split"><div className="form-field"><label htmlFor="order-core">Tim inti</label><input id="order-core" type="number" min="0" value={core} onChange={(event) => { const next = Number(event.target.value); setCore(next); setNeighbors(quantity - next); }} /></div><div className="form-field"><label htmlFor="order-neighbors">Tetangga</label><input id="order-neighbors" type="number" min="0" value={neighbors} onChange={(event) => { const next = Number(event.target.value); setNeighbors(next); setCore(quantity - next); }} /></div></div><button className="button button-dark" type="submit">Simpan pesanan <ArrowRight size={13} /></button><p className="form-notice" aria-live="polite">{message}</p></form></details>;
+  return <details className="new-order-details"><summary><span className="new-order-icon"><ClipboardList size={17} aria-hidden="true" /></span><span className="new-order-copy"><strong>Catat pesanan manual</strong><small>Masukkan detail pesanan yang diterima langsung.</small></span><ChevronDown className="new-order-chevron" size={16} aria-hidden="true" /></summary><form className="new-order-form" onSubmit={createOrder}><div className="form-field"><label htmlFor="order-customer">Nama pelanggan</label><input id="order-customer" required value={customer} onChange={(event) => setCustomer(event.target.value)} /></div><div className="form-field"><label htmlFor="order-phone">Nomor telepon</label><input id="order-phone" value={phone} onChange={(event) => setPhone(event.target.value)} /></div><div className="form-field"><label htmlFor="order-product">Produk</label><select id="order-product" required value={productId} onChange={(event) => setProductId(event.target.value)}><option value="">Pilih produk</option>{products.filter((product) => product.is_active).map((product) => <option value={product.id} key={product.id}>{product.name}</option>)}</select></div><div className="form-field"><label htmlFor="order-quantity">Jumlah unit</label><input id="order-quantity" type="number" min="1" value={quantity} onChange={(event) => { const next = Number(event.target.value); setQuantity(next); setCore(next - neighbors); }} /></div><div className="form-split"><div className="form-field"><label htmlFor="order-core">Tim inti</label><input id="order-core" type="number" min="0" value={core} onChange={(event) => { const next = Number(event.target.value); setCore(next); setNeighbors(quantity - next); }} /></div><div className="form-field"><label htmlFor="order-neighbors">Tetangga</label><input id="order-neighbors" type="number" min="0" value={neighbors} onChange={(event) => { const next = Number(event.target.value); setNeighbors(next); setCore(quantity - next); }} /></div></div><button className="button button-dark" type="submit">Simpan pesanan <ArrowRight size={13} /></button><p className="form-notice" aria-live="polite">{message}</p></form></details>;
 }
 
 function Orders({ orders, products, onReload }: { orders: Order[]; products: Product[]; onReload: () => void }) {
@@ -204,22 +242,22 @@ function Orders({ orders, products, onReload }: { orders: Order[]; products: Pro
     await adminApi(`orders/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
     onReload();
   }
-  return <><NewOrderForm products={products} onCreated={onReload} /><section className="dash-panel"><div className="dash-panel-heading"><div><h2>Daftar pesanan</h2><p>Jadwal, alokasi, pembayaran, dan status tersimpan</p></div><span className="status-pill"><i /> {orders.length} pesanan</span></div><div className="table-wrap"><table className="data-table"><thead><tr><th>Kode & pelanggan</th><th>Pesanan</th><th>Jadwal selesai</th><th>Alokasi</th><th>Pembayaran</th><th>Status</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.order_code}</strong><small>{order.customer_name}</small>{order.customer_phone && <small>{order.customer_phone}</small>}</td><td>{order.product?.name ?? order.design?.title ?? "Desain custom"} · {order.quantity} unit</td><td>{order.estimated_finish_date ?? "Belum diatur"}</td><td>{order.core_team_units} inti · {order.neighbor_units} tetangga</td><td><div className="payment-cell"><span className={`payment-badge ${order.payment_status}`}>{paymentLabel(order.payment_status)}</span>{order.requires_dp && <small>Wajib DP {order.dp_percent ?? 50}% · {rupiah(order.dp_amount)} dari {rupiah(order.total_price)}</small>}{order.payment_note && <small className="payment-note">{order.payment_note}</small>}{order.payment_proof_url && <a href={order.payment_proof_url} target="_blank" rel="noreferrer">Lihat bukti <ArrowUpRight size={11} /></a>}<select className="status-select payment-select" value={order.payment_status} aria-label={`Pembayaran ${order.order_code}`} onChange={(event) => void updateOrder(order.id, { payment_status: event.target.value })}><option value="unpaid">Belum bayar</option><option value="awaiting_verification">Perlu dicek</option><option value="paid">Sudah bayar</option><option value="rejected">Bukti ditolak</option></select></div></td><td><select className="status-select" value={order.status} aria-label={`Status ${order.order_code}`} onChange={(event) => void updateOrder(order.id, { status: event.target.value })}><option value="pending">Menunggu</option><option value="menunggu_dp">Menunggu DP</option><option value="in_progress">Diproses</option><option value="completed">Selesai</option><option value="rejected">Ditolak</option></select></td></tr>)}</tbody></table></div></section></>;
+  return <><NewOrderForm products={products} onCreated={onReload} /><section className="dash-panel"><PanelHeading icon={ClipboardList} title="Daftar pesanan" description="Jadwal, alokasi, pembayaran, dan status tersimpan" trailing={<span className="status-pill"><i /> {orders.length} pesanan</span>} /><div className="table-wrap"><table className="data-table"><thead><tr><th>Kode & pelanggan</th><th>Pesanan</th><th>Jadwal selesai</th><th>Alokasi</th><th>Pembayaran</th><th>Status</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.order_code}</strong><small>{order.customer_name}</small>{order.customer_phone && <small>{order.customer_phone}</small>}</td><td>{order.product?.name ?? order.design?.title ?? "Desain custom"} · {order.quantity} unit</td><td>{order.estimated_finish_date ?? "Belum diatur"}</td><td>{order.core_team_units} inti · {order.neighbor_units} tetangga</td><td><div className="payment-cell"><span className={`payment-badge ${order.payment_status}`}>{paymentLabel(order.payment_status)}</span>{order.requires_dp && <small>Wajib DP {order.dp_percent ?? 50}% · {rupiah(order.dp_amount)} dari {rupiah(order.total_price)}</small>}{order.payment_note && <small className="payment-note">{order.payment_note}</small>}{order.payment_proof_url && <a href={order.payment_proof_url} target="_blank" rel="noreferrer">Lihat bukti <ArrowUpRight size={11} /></a>}<select className="status-select payment-select" value={order.payment_status} aria-label={`Pembayaran ${order.order_code}`} onChange={(event) => void updateOrder(order.id, { payment_status: event.target.value })}><option value="unpaid">Belum bayar</option><option value="awaiting_verification">Perlu dicek</option><option value="paid">Sudah bayar</option><option value="rejected">Bukti ditolak</option></select></div></td><td><select className="status-select" value={order.status} aria-label={`Status ${order.order_code}`} onChange={(event) => void updateOrder(order.id, { status: event.target.value })}><option value="pending">Menunggu</option><option value="menunggu_dp">Menunggu DP</option><option value="in_progress">Diproses</option><option value="completed">Selesai</option><option value="rejected">Ditolak</option></select></td></tr>)}</tbody></table></div></section></>;
 }
 
-function ProductRow({ product, onSave }: { product: Product; onSave: (product: Product, values: { name: string; price: number; is_active: boolean }) => Promise<void> }) {
+function ProductRow({ product, onSave }: { product: Product; onSave: (product: Product, values: { name: string; price: number | null; is_active: boolean }) => Promise<void> }) {
   const [name, setName] = useState(product.name);
-  const [price, setPrice] = useState(Number(product.price));
+  const [price, setPrice] = useState(product.price == null ? "" : String(product.price));
   const [active, setActive] = useState(product.is_active);
-  return <tr><td><input className="table-edit-input" value={name} onChange={(event) => setName(event.target.value)} aria-label={`Nama ${product.name}`} /></td><td><input className="table-edit-input price" type="number" min="0" value={price} onChange={(event) => setPrice(Number(event.target.value))} aria-label={`Harga ${product.name}`} /></td><td>{product.design?.design_code ?? "Manual"}</td><td><label className="toggle-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Tayang</label></td><td><button className="table-save" type="button" onClick={() => void onSave(product, { name, price, is_active: active })}><Save size={12} /> Simpan</button></td></tr>;
+  return <tr><td><input className="table-edit-input" value={name} onChange={(event) => setName(event.target.value)} aria-label={`Nama ${product.name}`} /></td><td><input className="table-edit-input price" type="number" min="0" value={price} placeholder="Belum diatur" onChange={(event) => setPrice(event.target.value)} aria-label={`Harga ${product.name}`} /></td><td>{product.design?.design_code ?? "Manual"}</td><td><label className="toggle-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Tayang</label></td><td><button className="table-save" type="button" onClick={() => void onSave(product, { name, price: price === "" ? null : Number(price), is_active: active })}><Save size={12} /> Simpan</button></td></tr>;
 }
 
 function ProductManager({ products, onReload }: { products: Product[]; onReload: () => void }) {
-  async function save(product: Product, values: { name: string; price: number; is_active: boolean }) {
+  async function save(product: Product, values: { name: string; price: number | null; is_active: boolean }) {
     await adminApi(`products/${product.id}`, { method: "PUT", body: JSON.stringify({ ...product, ...values }) });
     onReload();
   }
-  return <section className="dash-panel studio-products"><div className="dash-panel-heading"><div><h2>Produk katalog</h2><p>Ubah harga, nama, dan status tayang</p></div><span className="status-pill">{products.length} produk</span></div><div className="table-wrap"><table className="data-table"><thead><tr><th>Nama produk</th><th>Harga (Rp)</th><th>Desain</th><th>Status</th><th>Aksi</th></tr></thead><tbody>{products.map((product) => <ProductRow key={product.id} product={product} onSave={save} />)}</tbody></table></div></section>;
+  return <section className="dash-panel studio-products"><PanelHeading icon={Store} title="Produk katalog" description="Ubah harga, nama, dan status tayang" trailing={<span className="status-pill">{products.length} produk</span>} /><div className="table-wrap"><table className="data-table"><thead><tr><th>Nama produk</th><th>Harga (Rp)</th><th>Desain</th><th>Status</th><th>Aksi</th></tr></thead><tbody>{products.map((product) => <ProductRow key={product.id} product={product} onSave={save} />)}</tbody></table></div></section>;
 }
 
 function Settings({ settings, onSave }: { settings: Record<string, string>; onSave: (settings: Record<string, string>) => Promise<void> }) {
@@ -231,7 +269,9 @@ function Settings({ settings, onSave }: { settings: Record<string, string>; onSa
     await onSave(form);
     setSaved("Perubahan tersimpan ke database.");
   }
-  return <div className="settings-layout"><form className="settings-form" onSubmit={submit}><h2>Informasi bengkel</h2><div className="form-field"><label htmlFor="shop-whatsapp">Nomor WhatsApp internasional</label><input id="shop-whatsapp" value={form.wa_bot_number ?? ""} onChange={(event) => change("wa_bot_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-admin">Nomor WhatsApp Pak Darno (perintah bot)</label><input id="shop-admin" placeholder="628xxxxxxxxxx" value={form.admin_wa_number ?? ""} onChange={(event) => change("admin_wa_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-policy">Kebijakan pengiriman</label><textarea id="shop-policy" value={form.shipping_warranty_policy ?? ""} onChange={(event) => change("shipping_warranty_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-dp">Kebijakan uang muka</label><textarea id="shop-dp" value={form.dp_policy ?? ""} onChange={(event) => change("dp_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-address">Alamat bengkel</label><input id="shop-address" value={form.workshop_address ?? ""} onChange={(event) => change("workshop_address", event.target.value)} /></div><button className="button button-dark" type="submit">Simpan perubahan <ArrowRight size={14} /></button><p className="form-notice" aria-live="polite">{saved}</p></form><aside className="policy-note"><strong>Perintah WhatsApp Pak Darno</strong>Kirim dari nomor yang terdaftar di kolom atas:<div className="command-list"><span><code>prioritas</code> briefing: apa yang harus dikerjakan hari ini</span><span><code>rekap</code> jumlah pesanan per status</span><span><code>pesanan</code> antrean pesanan terdekat</span><span><code>slot</code> kapasitas dan sisa slot</span><span><code>bayar</code> bukti bayar & DP yang menunggu</span><span><code>order ORD-XXXXXX</code> detail satu pesanan</span><span><code>proses ORD-XXXXXX</code> tandai dikerjakan</span><span><code>selesai ORD-XXXXXX</code> tandai selesai — pembeli otomatis dikabari</span><span><code>tolak ORD-XXXXXX</code> tandai ditolak — pembeli otomatis dikabari</span><span><code>sudah bayar ORD-XXXXXX</code> pembayaran sah, DP lolos</span><span><code>tolak bayar ORD-XXXXXX</code> bukti bayar tidak sah</span><span><code>kapasitas inti 30</code> ubah kuota harian tim inti</span><span><code>kapasitas tetangga 20</code> ubah kuota perajin tetangga</span></div><small className="policy-note-foot">Bisa juga ditulis bebas: <code>kabari pembeli ORD-XXXXXX bahwa pesanan sudah siap diambil</code> — bot akan mengirim pesan itu ke pembeli atas nama bengkel.<br /><br />Saat pesanan ditandai <strong>Selesai</strong> atau <strong>Ditolak</strong> (dari dashboard maupun chat), pembeli otomatis menerima pesan WhatsApp. Pesan hanya dikirim sekali per perubahan status.</small></aside></div>;
+
+  return <div className="settings-layout"><form className="settings-form" onSubmit={submit}><div className="settings-heading"><span className="settings-heading-icon"><Store size={17} aria-hidden="true" /></span><div><h2>Informasi bengkel</h2><p>Kontak, lokasi, dan ketentuan untuk pelanggan.</p></div></div><div className="form-field"><label htmlFor="shop-whatsapp">Nomor WhatsApp internasional</label><input id="shop-whatsapp" value={form.wa_bot_number ?? ""} onChange={(event) => change("wa_bot_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-admin">Nomor WhatsApp Pak Darno (perintah bot)</label><input id="shop-admin" placeholder="628xxxxxxxxxx" value={form.admin_wa_number ?? ""} onChange={(event) => change("admin_wa_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-policy">Kebijakan pengiriman</label><textarea id="shop-policy" value={form.shipping_warranty_policy ?? ""} onChange={(event) => change("shipping_warranty_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-dp">Kebijakan uang muka</label><textarea id="shop-dp" value={form.dp_policy ?? ""} onChange={(event) => change("dp_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-address"><MapPin size={12} aria-hidden="true" /> Alamat bengkel</label><input id="shop-address" value={form.workshop_address ?? ""} onChange={(event) => change("workshop_address", event.target.value)} /></div><button className="button button-dark" type="submit">Simpan perubahan <ArrowRight size={14} /></button><p className="form-notice" aria-live="polite">{saved}</p></form><aside className="policy-note"><div className="policy-note-heading"><span><MessageCircle size={16} aria-hidden="true" /></span><div><strong>Perintah WhatsApp Pak Darno</strong><p>Kirim dari nomor admin yang terdaftar.</p></div></div><div className="command-list"><span><code>slot</code> cek kapasitas dan sisa slot</span><span><code>rekap</code> jumlah pesanan per status</span><span><code>pesanan</code> antrean pesanan terdekat</span><span><code>bayar</code> bukti bayar & DP yang menunggu</span><span><code>order ORD-XXXXXX</code> detail satu pesanan</span><span><code>proses ORD-XXXXXX</code> tandai dikerjakan</span><span><code>selesai ORD-XXXXXX</code> tandai selesai</span><span><code>tolak ORD-XXXXXX</code> tandai ditolak</span><span><code>sudah bayar ORD-XXXXXX</code> pembayaran sah, DP lolos</span><span><code>tolak bayar ORD-XXXXXX</code> bukti bayar tidak sah</span><span><code>kapasitas inti 30</code> ubah kuota harian tim inti</span><span><code>kapasitas tetangga 20</code> ubah kuota perajin tetangga</span></div><small className="policy-note-foot">Bot pelanggan sudah aktif: katalog, slot, pengiriman, alamat, bayar, pesanan dari tombol katalog dan tautan pratinjau desain, serta pembacaan bukti transfer. Pesanan di atas 1.000 unit otomatis berstatus <strong>Menunggu DP</strong> (DP 50–60%) sampai kamu menandai pembayarannya sah.</small></aside></div>;
+
 }
 
 export default function DashboardPage() {
@@ -307,13 +347,13 @@ export default function DashboardPage() {
 
   return <main className="dashboard-shell">
     <aside className="dash-sidebar">
-      <Link className="dash-brand" href="/" aria-label="Kembali ke Gerabah Darno"><span className="wordmark-mark">D</span><span className="wordmark-name">DARNO<span>STUDIO KASONGAN</span></span></Link>
-      <p className="dash-shop-label">Ruang kerja</p>
+      <Link className="dash-brand" href="/" aria-label="Kembali ke Gerabah Darno"><Image className="dash-brand-logo" src="/logo-putih.png" alt="" aria-hidden="true" width={42} height={42} /><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link>
+      <p className="dash-shop-label">Admin studio</p>
       <nav className="dash-nav" aria-label="Menu dashboard">{navItems.map((item) => { const Icon = item.icon; return <button aria-current={section === item.id ? "page" : undefined} className={section === item.id ? "active" : ""} key={item.id} onClick={() => navigateToSection(item.id)} type="button"><Icon size={15} strokeWidth={1.8} /><span>{item.label}</span></button>; })}</nav>
-      <div className="dash-sidebar-bottom"><div className="dash-operator"><span className="operator-avatar">D</span><span><strong>Pak Darno</strong><small>Pemilik bengkel</small></span></div></div>
+      <div className="dash-sidebar-bottom"><div className="dash-operator"><span className="operator-avatar">PD</span><span><strong>Pak Darno</strong><small>Pemilik bengkel</small></span></div></div>
     </aside>
     <section className="dash-main">
-      <header className="dash-topbar"><div className="dash-breadcrumb"><span>Darno Studio</span><ArrowRight size={12} /><strong>{activeLabel}</strong></div><div className="dash-top-actions"><span className="status-pill"><i /> Bengkel buka</span><Link className="dash-back-link" href="/"><ArrowLeft size={13} /> Lihat landing page</Link><button className="logout-button" type="button" onClick={() => void logout()} aria-label="Keluar"><LogOut size={14} /></button></div></header>
+      <header className="dash-topbar"><div className="dash-breadcrumb"><span>Ruang Admin</span><ArrowRight size={12} /><strong>{activeLabel}</strong></div><div className="dash-top-actions"><span className="status-pill"><i /> Bengkel buka</span><Link className="dash-back-link" href="/"><ArrowLeft size={13} /> Lihat landing page</Link><button className="logout-button" type="button" onClick={() => void logout()} aria-label="Keluar"><LogOut size={14} /></button></div></header>
       <div className="dash-content"><PageHeading section={section} onNewOrder={() => navigateToSection("orders")} />{error && <p className="login-error" role="alert">{error}</p>}{loading && <p className="dash-loading">Memuat data bengkel...</p>}{!loading && !error && section === "overview" && <Overview data={overview} onOpenOrders={() => navigateToSection("orders")} onSaveCapacity={saveCapacity} />}{!loading && !error && section === "studio" && <><Studio products={products} onReload={reloadCurrentSection} /><ProductManager products={products} onReload={reloadCurrentSection} /></>}{!loading && !error && section === "gallery" && <Gallery designs={designs} />}{!loading && !error && section === "orders" && <Orders orders={orders} products={products} onReload={reloadCurrentSection} />}{!loading && !error && section === "settings" && <Settings settings={settings} onSave={saveSettings} />}<div className="dashboard-footnote"><span>GERABAH DARNO · KASONGAN</span><span>Ruang kerja <ArrowDownRight size={11} /></span></div></div>
     </section>
   </main>;

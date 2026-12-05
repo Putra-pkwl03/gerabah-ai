@@ -292,11 +292,12 @@ class AdminController extends Controller
             'name' => ['required', 'string', 'max:160'],
             'slug' => ['sometimes', 'required', 'string', 'max:180', Rule::unique('products', 'slug')->ignore($product?->id)],
             'category' => ['required', 'string', 'max:120'],
-            'price' => ['required', 'numeric', 'min:0', 'max:100000000'],
+            'price' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
             'height_cm' => ['nullable', 'numeric', 'min:1', 'max:500'],
             'diameter_cm' => ['nullable', 'numeric', 'min:1', 'max:500'],
             'est_minutes_per_unit' => ['required', 'integer', 'min:1', 'max:10000'],
             'description' => ['nullable', 'string', 'max:2000'],
+            'image_url' => ['nullable', 'string', 'max:255'],
             'is_active' => ['sometimes', 'boolean'],
         ];
     }

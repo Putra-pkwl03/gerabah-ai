@@ -25,7 +25,7 @@ class DatabaseSeeder extends Seeder
             ['email' => env('ADMIN_EMAIL', 'pakdarno@gerabah.local')],
             [
                 'name' => 'Pak Darno',
-                'password' => $adminPassword,
+                'password' => $adminPassword,   
                 'is_admin' => true,
             ],
         );
@@ -70,6 +70,8 @@ class DatabaseSeeder extends Seeder
                 ],
             );
         }
+
+        $this->call(CatalogSeeder::class);
 
         ProductionCapacity::updateOrCreate(
             ['group_code' => 'core_team'],
