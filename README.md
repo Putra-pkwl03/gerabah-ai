@@ -91,16 +91,41 @@ dengan angka pada dashboard.
 | **B** | Pelanggan | Pesan dari halaman `/preview/{code}` | Mengenali kode desain, mencatat pesanan, menyusun jadwal (termasuk pembagian tim untuk jumlah besar) |
 | **B** | Pelanggan | Deskripsi bebas (`vas tinggi 45 cm warna terakota`) | Generate desain 3D baru + kirim tautan pratinjau |
 | **D** | Pak Darno | `slot`, `rekap`, `pesanan`, `order ORD-XXXXXX` | Memantau kapasitas, rekap status, dan antrean tanpa membuka dashboard |
+| **D** | Pak Darno | `prioritas` | Briefing: apa yang paling perlu dikerjakan hari ini (bukti bayar, DP, jatuh tempo) |
+| **D** | Pak Darno | Sapaan bebas (`assalamualaikum`, `halo`) | Dijawab ringkasan cepat: pesanan aktif, sisa slot, hal yang perlu dicek |
+| **D** | Pak Darno | `sudah laku berapa ya hari ini?`, `berapa orang yang pesan minggu ini?` | Menghitung order, pemesan unik (nomor WA), unit, nilai order, pembayaran lunas, dan yang selesai dari database |
+| **D** | Pak Darno | `produk apa yang paling laku?`, `pesanan mana yang belum lunas?` | Menjawab ranking produk atau daftar pembayaran yang masih menunggu |
+| **D** | Pak Darno | `kabari pembeli ORD-XXXXXX bahwa <isi pesan>` | Bot mengirim pesan itu ke pembeli atas nama bengkel |
 | **D** | Pak Darno | `proses ORD-XXXXXX`, `selesai ORD-XXXXXX`, `tolak ORD-XXXXXX` | Mengubah status pesanan langsung dari chat |
 | **D** | Pak Darno | `bayar` | Daftar bukti bayar & DP yang menunggu dicek |
 | **D** | Pak Darno | `sudah bayar ORD-XXXXXX` / `tolak bayar ORD-XXXXXX` | Menandai pembayaran sah atau tidak; DP yang sah otomatis melepas status Menunggu DP |
 | **D** | Pak Darno | `kapasitas inti 30`, `kapasitas tetangga 20` | Mengubah kuota harian kelompok kerja |
-| **Pembayaran** | Pelanggan | Kirim foto/screenshot bukti transfer ke chat | Dibaca AI (nominal, bank, tanggal, kejelasan), dicantolkan ke pesanan, lalu ditandai *perlu dicek* untuk Pak Darno |
+| **Pembayaran** | Pelanggan | Kirim foto/screenshot bukti transfer ke chat | Dibaca AI (nominal, bank, tanggal, kejelasan), dicantolkan ke pesanan, ditandai *perlu dicek*. Pak Darno dapat notifikasi ringkas, pembeli dapat konfirmasi |
+| **Notifikasi** | Otomatis | Status pesanan berubah jadi **Selesai** atau **Ditolak** | Pembeli dikabari otomatis via WhatsApp (sekali per perubahan status, dari dashboard maupun chat) |
 | **Tanya-jawab** | Pelanggan | Pertanyaan bebas, mis. `kalau vas lembah harganya berapa?` | Dijawab AI lugas **hanya dari data bengkel** (`App\Services\ShopKnowledge`). Kode desain yang disebut sambil bertanya tidak dicatat sebagai pesanan. Bila AI tidak tersedia, bot menjawab dari database langsung |
+
+### Catatan tentang bukti bayar (foto)
+
+Fonnte hanya mengirim field `url` + `extension` pada device dengan **paket fitur lengkap**, dan
+**tidak boleh ada autoreply** yang aktif saat memakai webhook. Bot sudah menerima url dari
+beberapa nama field (`url`, `image`, `media`, `file`, `attachment`) dan juga mengenali tautan
+gambar di dalam teks pesan.
+
+Untuk memastikan payload sampai, kirim `has_media` dan `payload_keys` ke log:
+
+```powershell
+Select-String -Path backend-gerabah-ai\storage\logs\laravel.log -Pattern 'Fonnte webhook received' | Select-Object -Last 5
+```
+
+Bila `has_media` tetap `false` padahal pembeli mengirim foto, berarti payload medianya tidak
+dikirim Fonnte — periksa paket fitur device dan pastikan webhook sudah didaftarkan ulang.
+Sebagai jalan sementara, pemilik bisa meneruskan screenshot bukti ke Pak Darno lewat cara biasa.
 
 Nomor Pak Darno diatur lewat `ShopSetting` `admin_wa_number` (kolom **Nomor WhatsApp Pak Darno**
 di menu *Aturan & Info Bengkel*), atau fallback ke `FONNTE_ADMIN_NUMBER` di `.env`.
-Pesan dari nomor lain tidak pernah bisa menjalankan perintah admin.
+Keduanya diterima bila nilainya berbeda (misalnya setting database lama dan `.env` sudah diperbarui).
+Pesan dari nomor lain tidak pernah bisa menjalankan perintah admin. Pertanyaan admin yang belum
+dikenali tetap dijawab sebagai asisten Pak Darno, tidak diteruskan ke bot pelanggan.
 
 ### Estimasi jadwal
 

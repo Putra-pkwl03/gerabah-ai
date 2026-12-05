@@ -10,12 +10,12 @@ use App\Models\ShopSetting;
 use App\Services\CapacityPlanner;
 use App\Services\CustomerQaService;
 use App\Services\DesignGenerationService;
+use App\Services\FonnteClient;
+use App\Services\OrderNotifier;
 use App\Services\PaymentProofVerifier;
 use App\Services\WorkshopAssistant;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -25,6 +25,7 @@ class FonnteWebhookController extends Controller
     public function __construct(
         private CapacityPlanner $planner,
         private WorkshopAssistant $assistant,
+        private FonnteClient $fonnte,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -43,13 +44,17 @@ class FonnteWebhookController extends Controller
             'url' => ['nullable', 'string', 'max:2048'],
             'image' => ['nullable', 'string', 'max:2048'],
             'media' => ['nullable', 'string', 'max:2048'],
+            'file' => ['nullable', 'string', 'max:2048'],
+            'attachment' => ['nullable', 'string', 'max:2048'],
+            'filename' => ['nullable', 'string', 'max:255'],
+            'extension' => ['nullable', 'string', 'max:16'],
             'inboxid' => ['nullable'],
             'name' => ['nullable', 'string', 'max:160'],
         ]);
 
         $sender = preg_replace('/\D+/', '', $payload['sender']) ?? '';
         $message = trim((string) ($payload['message'] ?? $payload['text'] ?? ''));
-        $mediaUrl = trim((string) ($payload['url'] ?? $payload['image'] ?? $payload['media'] ?? ''));
+        $mediaUrl = $this->resolveMediaUrl($payload, $message);
 
         if ($sender === '' || ($message === '' && $mediaUrl === '')) {
             return response()->json(['message' => 'A sender and a message or media are required.'], 422);
@@ -65,6 +70,9 @@ class FonnteWebhookController extends Controller
             'sender' => $sender,
             'message_length' => mb_strlen($message),
             'has_media' => $mediaUrl !== '',
+            'media_url' => $mediaUrl !== '' ? $mediaUrl : null,
+            'payload_keys' => array_keys($payload),
+            'extension' => $payload['extension'] ?? null,
             'inboxid' => $payload['inboxid'] ?? null,
         ]);
 
@@ -506,7 +514,17 @@ class FonnteWebhookController extends Controller
             'payment_note' => $this->proofSummary($reading),
         ]);
 
-        return $this->assistant->paymentProofNote($order->fresh(), $reading);
+        $order = $order->fresh();
+        $notifier = app(OrderNotifier::class);
+
+        // Pembeli dapat konfirmasi, Pak Darno dapat antrean untuk dicek.
+        $notifier->confirmProofReceived($order);
+
+        if ($looksLikeProof) {
+            $notifier->notifyAdminProof($order, $reading);
+        }
+
+        return $this->assistant->paymentProofNote($order, $reading);
     }
 
     /**
@@ -579,12 +597,36 @@ class FonnteWebhookController extends Controller
         return $code;
     }
 
+    /**
+     * Cari URL media di berbagai kemungkinan bentuk payload Fonnte.
+     *
+     * Fonnte mengirim field `url` + `extension` pada paket fitur lengkap, tetapi
+     * sebagian device menaruh tautannya di field lain atau di dalam teks pesan.
+     */
+    private function resolveMediaUrl(array $payload, string $message): string
+    {
+        foreach (['url', 'image', 'media', 'file', 'attachment'] as $key) {
+            $value = trim((string) ($payload[$key] ?? ''));
+
+            if ($value !== '' && filter_var($value, FILTER_VALIDATE_URL)) {
+                return $value;
+            }
+        }
+
+        // Tautan gambar yang ikut tertulis di badan pesan.
+        if (preg_match('#https?://\S+\.(?:jpe?g|png|webp|heic|heif)(?:\?\S*)?#i', $message, $matches)) {
+            return $matches[0];
+        }
+
+        return '';
+    }
+
     private function sendReply(string $sender, string $message, mixed $inboxId): JsonResponse
     {
-        $response = $this->trySendMessage($sender, $message, $inboxId, $failure);
+        $sent = $this->fonnte->send($sender, $message, is_numeric($inboxId) ? (int) $inboxId : null);
 
-        if ($response === null) {
-            return response()->json(['message' => $failure ?? 'Could not reach Fonnte.'], 502);
+        if (! $sent) {
+            return response()->json(['message' => 'Fonnte could not send the reply.'], 502);
         }
 
         return response()->json(['status' => 'replied']);
@@ -593,47 +635,9 @@ class FonnteWebhookController extends Controller
     /**
      * Kirim pesan lewat Fonnte tanpa melempar exception — dipakai untuk ack cepat
      * yang kegagalannya tidak boleh menggagalkan seluruh alur.
-     *
-     * @return bool|null True bila terkirim, null bila gagal.
      */
-    private function trySendMessage(string $sender, string $message, mixed $inboxId, ?string &$failure = null): ?bool
+    private function trySendMessage(string $sender, string $message, mixed $inboxId): bool
     {
-        $token = (string) config('services.fonnte.token');
-
-        if ($token === '') {
-            $failure = 'Fonnte token is not configured.';
-
-            return null;
-        }
-
-        $payload = ['target' => $sender, 'message' => $message];
-
-        if (is_numeric($inboxId) && (int) $inboxId > 0) {
-            $payload['inboxid'] = (int) $inboxId;
-        }
-
-        try {
-            $response = Http::asForm()
-                ->withHeaders(['Authorization' => $token])
-                ->timeout(10)
-                ->post('https://api.fonnte.com/send', $payload);
-        } catch (ConnectionException $exception) {
-            Log::warning('Fonnte send request failed to connect.', ['exception' => $exception->getMessage()]);
-            $failure = 'Could not reach Fonnte.';
-
-            return null;
-        }
-
-        if (! $response->successful() || $response->json('status') === false || $response->json('Status') === false) {
-            Log::warning('Fonnte rejected the webhook reply.', [
-                'http_status' => $response->status(),
-                'response' => $response->json() ?? $response->body(),
-            ]);
-            $failure = 'Fonnte could not send the reply.';
-
-            return null;
-        }
-
-        return true;
+        return $this->fonnte->send($sender, $message, is_numeric($inboxId) ? (int) $inboxId : null);
     }
 }

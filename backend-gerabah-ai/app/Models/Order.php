@@ -25,6 +25,7 @@ class Order extends Model
         'estimated_finish_date', 'status', 'warranty_note', 'notes',
         'payment_status', 'payment_note', 'payment_proof_url',
         'requires_dp', 'dp_percent', 'total_price', 'dp_amount',
+        'notified_status', 'notified_at',
     ];
 
     protected function casts(): array
@@ -35,6 +36,7 @@ class Order extends Model
             'requires_dp' => 'boolean',
             'total_price' => 'decimal:2',
             'dp_amount' => 'decimal:2',
+            'notified_at' => 'datetime',
         ];
     }
 

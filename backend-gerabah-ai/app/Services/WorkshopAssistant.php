@@ -63,18 +63,39 @@ class WorkshopAssistant
     /** Status pesanan yang boleh dipilih Pak Darno dari chat. */
     public const ORDER_STATUSES = ['pending', 'menunggu_dp', 'in_progress', 'completed', 'rejected'];
 
-    public function __construct(private CapacityPlanner $planner) {}
+    public function __construct(
+        private CapacityPlanner $planner,
+        private FonnteClient $fonnte,
+    ) {}
 
     /**
      * Nomor WhatsApp Pak Darno, dinormalkan ke format 62xxxxxxxxxx.
      */
     public function adminNumber(): string
     {
-        $number = (string) (ShopSetting::query()->where('key', self::SETTING_ADMIN_NUMBER)->value('value')
-            ?? config('services.fonnte.admin_number')
-            ?? '');
+        return $this->adminNumbers()[0] ?? '';
+    }
 
-        return $number === '' ? '' : $this->normalisePhone($number);
+    /**
+     * Semua nomor admin yang sengaja dikonfigurasi, termasuk fallback .env.
+     * Ini mencegah nilai database lama membuat nomor admin baru jatuh ke bot pelanggan.
+     *
+     * @return array<int, string>
+     */
+    public function adminNumbers(): array
+    {
+        $numbers = [
+            ShopSetting::query()->where('key', self::SETTING_ADMIN_NUMBER)->value('value'),
+            config('services.fonnte.admin_number'),
+        ];
+
+        return collect($numbers)
+            ->filter(fn ($number): bool => is_string($number) && trim($number) !== '')
+            ->map(fn (string $number): string => $this->normalisePhone($number))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
     }
 
     /**
@@ -82,9 +103,9 @@ class WorkshopAssistant
      */
     public function isAdmin(string $sender): bool
     {
-        $admin = $this->adminNumber();
+        $sender = $this->normalisePhone($sender);
 
-        return $admin !== '' && $this->normalisePhone($sender) === $admin;
+        return $sender !== '' && in_array($sender, $this->adminNumbers(), true);
     }
 
     /**
@@ -138,7 +159,342 @@ class WorkshopAssistant
             return $this->adminMenu();
         }
 
+        // Perintah bebas Pak Darno dengan bahasa sehari-hari.
+        return $this->naturalAdminReply($message, $text)
+            ?? $this->adminFallback($message);
+    }
+
+    /**
+     * Perintah Pak Darno yang ditulis bebas, bukan kata kunci tetap.
+     *
+     * Contoh: "kabari pembeli ORD-ABC123 bahwa besok sudah dikirim",
+     * "gimana pesanan ORD-ABC123", "apa yang harus saya kerjakan hari ini".
+     */
+    private function naturalAdminReply(string $message, string $text): ?string
+    {
+        // 1. Mengirim pesan ke pembeli atas nama bengkel.
+        if (preg_match('/\b(?:kirim|kabari|kabarkan|beri\s*tahu|beritahu|informasikan|sampaikan|pesan)\b/i', $message)
+            && preg_match('/\b((?:62|0)\d{8,14}|ORD[\s-]*[A-Z0-9]{6})\b/i', $message, $matches)) {
+            return $this->sendCustomerMessage($matches[1], $message);
+        }
+
+        // 2. Menanyakan satu pesanan dengan kode yang ditulis agak bebas.
+        if (preg_match('/\bORD[\s-]*([A-Z0-9]{6})\b/i', $message, $matches)) {
+            return $this->orderDetail('ORD-'.strtoupper($matches[1]));
+        }
+
+        // 3. Ringkasan prioritas kerja hari ini.
+        if (preg_match('/\b(prioritas|yang harus|mana dulu|kerjaan|dikerjakan|tenggat|deadline|urgent|mendesak)\b/', $text)) {
+            return $this->priorityBriefing();
+        }
+
+        if (preg_match('/\b(terlaris|paling laku|favorit|paling banyak dipesan)\b/', $text)) {
+            return $this->bestSellingProducts($text);
+        }
+
+        if (preg_match('/\b(laku|terjual|penjualan|pembeli|pelanggan|pesan|pesen|order|beli|transaksi|omzet|pemasukan)\b/', $text)
+            && preg_match('/\b(berapa|jumlah|banyak|laku|terjual|penjualan|pembeli|pelanggan|pesan|pesen|order|beli|transaksi|omzet|pemasukan)\b/', $text)) {
+            return $this->salesReport($text);
+        }
+
+        if (preg_match('/\b(belum dibayar|belum bayar|belum lunas|tunggakan|piutang)\b/', $text)) {
+            return $this->unpaidOrdersReport();
+        }
+
+        // 4. Sapaan pembuka dari Pak Darno.
+        if (preg_match('/\b(halo|hai|hallo|assalamualaikum|selamat\s+(?:pagi|siang|sore|malam))\b/', $text)) {
+            return $this->adminGreeting($text);
+        }
+
         return null;
+    }
+
+    /**
+     * Pak Darno meminta bot mengirim pesan ke pembeli.
+     *
+     * Format: "kabari pembeli ORD-ABC123 bahwa <isi pesan>"
+     * atau "kirim ke 628123... bahwa <isi pesan>".
+     */
+    public function sendCustomerMessage(string $target, string $message): string
+    {
+        $order = null;
+
+        if (preg_match('/\bORD[\s-]*([A-Z0-9]{6})\b/i', $target, $matches)) {
+            $order = Order::query()->where('order_code', 'ORD-'.strtoupper($matches[1]))->first();
+
+            if (! $order) {
+                return 'Pesanan '.$target.' belum ketemu. Kirim "pesanan" untuk melihat daftar kode yang aktif ya Pak.';
+            }
+
+            $phone = $this->normalisePhone((string) $order->customer_phone);
+        } else {
+            $phone = $this->normalisePhone($target);
+        }
+
+        if ($phone === '') {
+            return 'Nomor pembelinya belum ada di data pesanan, jadi pesan tidak bisa dikirim.';
+        }
+
+        $body = $this->extractCustomerMessage($message);
+
+        if ($body === '') {
+            return 'Isi pesannya belum saya tangkap. Contoh: kabari pembeli '.($order?->order_code ?? '628123456789').' bahwa pesanan sudah siap diambil.';
+        }
+
+        $lines = ['Pesan dari Bengkel Gerabah Darno:'];
+
+        if ($order) {
+            $lines[] = '(pesanan '.$order->order_code.')';
+        }
+
+        $lines[] = '';
+        $lines[] = $body;
+
+        $sent = $this->fonnte->send($phone, implode("\n", $lines));
+
+        if (! $sent) {
+            return 'Pesan ke '.$phone.' gagal terkirim. Cek koneksi perangkat Fonnte ya Pak.';
+        }
+
+        return 'Terkirim ke '.$phone.($order ? ' untuk pesanan '.$order->order_code : '').'.';
+    }
+
+    /**
+     * Ambil isi pesan yang ingin dikirim ke pembeli dari kalimat Pak Darno.
+     */
+    private function extractCustomerMessage(string $message): string
+    {
+        // Ambil teks setelah kata "bahwa" atau setelah tanda titik dua.
+        if (preg_match('/\b(?:bahwa|kalau)\s+(.+)$/is', $message, $matches)) {
+            return trim($matches[1]);
+        }
+
+        if (preg_match('/:\s*(.+)$/is', $message, $matches)) {
+            return trim($matches[1]);
+        }
+
+        return '';
+    }
+
+    /**
+     * Briefing singkat: apa yang paling perlu dikerjakan Pak Darno hari ini.
+     */
+    public function priorityBriefing(): string
+    {
+        $needsPaymentCheck = Order::query()->where('payment_status', 'awaiting_verification')->count();
+        $waitingDp = Order::query()->where('status', 'menunggu_dp')->where('payment_status', '!=', 'paid')->count();
+        $dueSoon = Order::query()
+            ->where('status', 'in_progress')
+            ->whereNotNull('estimated_finish_date')
+            ->whereDate('estimated_finish_date', '<=', today()->addDays(2))
+            ->count();
+        $notStarted = Order::query()->where('status', 'pending')->whereNull('start_date')->count();
+
+        $lines = ['Briefing hari ini, Pak 🙏', ''];
+
+        if ($needsPaymentCheck > 0) {
+            $lines[] = '1. Cek '.$needsPaymentCheck.' bukti bayar yang masuk (kirim "bayar").';
+        }
+
+        if ($waitingDp > 0) {
+            $lines[] = ($needsPaymentCheck > 0 ? '2' : '1').'. '.$waitingDp.' pesanan masih menunggu DP.';
+        }
+
+        if ($dueSoon > 0) {
+            $lines[] = '• '.$dueSoon.' pesanan jatuh tempo dalam 2 hari ke depan.';
+        }
+
+        if ($notStarted > 0) {
+            $lines[] = '• '.$notStarted.' pesanan belum punya jadwal mulai.';
+        }
+
+        if (count($lines) === 2) {
+            $lines[] = 'Tidak ada yang mendesak. Semua pembayaran dan jadwal sudah bersih.';
+        }
+
+        $urgent = $this->planner->upcoming(3);
+
+        if ($urgent !== []) {
+            $lines[] = '';
+            $lines[] = 'Tenggat terdekat:';
+
+            foreach ($urgent as $order) {
+                $lines[] = '• '.$order['order_code'].' — '.$order['customer_name']
+                    .' ('.$this->statusLabel($order['status']).', selesai '.($order['finish_date'] ?? 'belum diatur').')';
+            }
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Sapaan pembuka untuk Pak Darno.
+     */
+    public function adminGreeting(string $greeting = ''): string
+    {
+        $active = Order::query()->whereIn('status', Order::ACTIVE_STATUSES)->count();
+        $needsCheck = Order::query()->where('payment_status', 'awaiting_verification')->count();
+        $waitingDp = Order::query()->where('status', 'menunggu_dp')->where('payment_status', '!=', 'paid')->count();
+        $salutation = str_contains($greeting, 'assalamualaikum')
+            ? 'Waalaikumussalam'
+            : (preg_match('/selamat\s+(pagi|siang|sore|malam)/', $greeting, $match)
+                ? 'Selamat '.$match[1]
+                : 'Halo');
+
+        $lines = [
+            $salutation.' Pak Darno 🙏',
+            '',
+            'Ringkasan cepat hari ini:',
+            '• Pesanan aktif: '.$active,
+            '• Bukti bayar perlu dicek: '.$needsCheck,
+            '• Pesanan menunggu DP: '.$waitingDp,
+            '• Sisa slot hari ini: tim inti '.$this->planner->availableToday(false)
+                .' unit · perajin tetangga '.$this->planner->availableToday(true).' unit',
+        ];
+
+        $lines[] = '';
+        $lines[] = 'Ada yang ingin dicek, Pak? Contohnya: "berapa orang pesan hari ini", "pesanan belum lunas", atau "apa yang harus dikerjakan?"';
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Laporan penjualan/pemesanan berdasarkan data pesanan yang masuk.
+     *
+     * @param  array<int, string>  $textParts
+     */
+    public function salesReport(string $text): string
+    {
+        $today = today();
+        $period = 'hari ini';
+
+        if (preg_match('/\b(kemarin|kemaren)\b/', $text)) {
+            $from = $today->copy()->subDay();
+            $to = $from->copy();
+            $period = 'kemarin';
+        } elseif (preg_match('/\b(minggu ini|pekan ini)\b/', $text)) {
+            $from = $today->copy()->startOfWeek();
+            $to = $today->copy()->endOfDay();
+            $period = 'minggu ini';
+        } elseif (preg_match('/\b(bulan ini)\b/', $text)) {
+            $from = $today->copy()->startOfMonth();
+            $to = $today->copy()->endOfDay();
+            $period = 'bulan ini';
+        } else {
+            $from = $today->copy();
+            $to = $today->copy();
+        }
+
+        $orders = Order::query()
+            ->with(['product', 'design'])
+            ->whereBetween('created_at', [$from->startOfDay(), $to->endOfDay()])
+            ->whereNotIn('status', ['rejected'])
+            ->get();
+
+        $people = $orders->map(function (Order $order): string {
+            $phone = $this->normalisePhone((string) $order->customer_phone);
+
+            return $phone !== '' ? $phone : mb_strtolower(trim($order->customer_name));
+        })->filter()->unique()->count();
+
+        $units = (int) $orders->sum('quantity');
+        $paidOrders = $orders->where('payment_status', 'paid')->count();
+        $completed = $orders->where('status', 'completed')->count();
+        $bookedValue = $orders->sum(fn (Order $order): float => (float) ($order->total_price
+            ?? (($order->product?->price ?? $order->design?->estimated_price ?? 0) * $order->quantity)));
+        $paidValue = $orders->where('payment_status', 'paid')->sum(fn (Order $order): float => (float) ($order->total_price
+            ?? (($order->product?->price ?? $order->design?->estimated_price ?? 0) * $order->quantity)));
+
+        if ($orders->isEmpty()) {
+            return 'Hari '.$period.' belum ada pesanan baru yang tercatat, Pak. Kalau ada pesanan masuk, nanti jumlahnya muncul di sini.';
+        }
+
+        $lines = [
+            'Untuk '.$period.', ada '.$orders->count().' pesanan dari '.$people.' orang, total '.$units.' unit.',
+            '• Nilai pesanan tercatat: Rp '.number_format((float) $bookedValue, 0, ',', '.'),
+            '• Sudah dibayar lunas: '.$paidOrders.' pesanan (Rp '.number_format((float) $paidValue, 0, ',', '.').')',
+            '• Sudah selesai dikerjakan: '.$completed.' pesanan',
+        ];
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Laporan pesanan dengan pembayaran yang belum lunas.
+     */
+    private function unpaidOrdersReport(): string
+    {
+        $orders = Order::query()
+            ->with(['product', 'design'])
+            ->whereIn('payment_status', ['unpaid', 'awaiting_verification'])
+            ->whereNotIn('status', ['rejected'])
+            ->latest()
+            ->limit(6)
+            ->get();
+
+        if ($orders->isEmpty()) {
+            return 'Pembayaran semua pesanan aktif sudah beres, Pak. Tidak ada yang menunggak.';
+        }
+
+        $lines = ['Ada '.$orders->count().' pesanan yang pembayarannya belum lunas:', ''];
+
+        foreach ($orders as $order) {
+            $lines[] = '• '.$order->order_code.' — '.$order->customer_name
+                .' ('.$this->paymentLabel($order->payment_status).')';
+        }
+
+        $lines[] = '';
+        $lines[] = 'Kirim "bayar" untuk melihat bukti transfer yang perlu diperiksa.';
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Produk yang paling banyak dipesan dalam rentang yang diminta.
+     */
+    private function bestSellingProducts(string $text): string
+    {
+        $from = preg_match('/\b(bulan ini)\b/', $text)
+            ? today()->startOfMonth()
+            : (preg_match('/\b(minggu ini|pekan ini)\b/', $text) ? today()->startOfWeek() : today());
+        $to = today()->endOfDay();
+
+        $orders = Order::query()
+            ->with(['product', 'design'])
+            ->whereBetween('created_at', [$from->startOfDay(), $to])
+            ->whereNotIn('status', ['rejected'])
+            ->get();
+
+        $ranking = $orders->groupBy(fn (Order $order): string => $order->product?->name
+            ?? $order->design?->title
+            ?? 'Desain custom')
+            ->map(fn ($items): int => (int) $items->sum('quantity'))
+            ->sortDesc()
+            ->take(5);
+
+        if ($ranking->isEmpty()) {
+            return 'Belum ada pesanan produk yang tercatat untuk rentang waktu itu, Pak.';
+        }
+
+        $lines = ['Yang paling banyak dipesan ('.$orders->count().' pesanan):'];
+        foreach ($ranking as $name => $quantity) {
+            $lines[] = '• '.$name.' — '.$quantity.' unit';
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Jawaban aman untuk pertanyaan admin yang belum dikenali.
+     */
+    private function adminFallback(string $message): string
+    {
+        return 'Siap, Pak. Saya belum menangkap maksud pertanyaannya. Coba tanyakan dengan kalimat sederhana, misalnya:'
+            ."\n• \"berapa orang pesan hari ini?\""
+            ."\n• \"pesanan mana yang belum lunas?\""
+            ."\n• \"produk apa yang paling laku minggu ini?\""
+            ."\n• \"apa yang harus saya kerjakan hari ini?\""
+            ."\n\nKetik \"menu\" untuk melihat semua yang bisa saya bantu.";
     }
 
     /**
@@ -422,18 +778,33 @@ class WorkshopAssistant
     {
         return implode("\n", [
             'Perintah Pak Darno:',
-            '• slot — kapasitas dan sisa slot hari ini',
+            '',
+            'Melihat keadaan bengkel:',
+            '• prioritas — briefing: apa yang harus dikerjakan hari ini',
             '• rekap — jumlah pesanan per status',
             '• pesanan — antrean pesanan terdekat',
-            '• bayar — pesanan yang menunggu bukti bayar / DP',
+            '• slot — kapasitas dan sisa slot hari ini',
+            '• bayar — bukti bayar & DP yang menunggu',
             '• order ORD-XXXXXX — detail satu pesanan',
+            '',
+            'Mengubah pesanan:',
             '• proses ORD-XXXXXX — tandai sedang dikerjakan',
-            '• selesai ORD-XXXXXX — tandai selesai',
-            '• tolak ORD-XXXXXX — tandai ditolak',
+            '• selesai ORD-XXXXXX — tandai selesai (pembeli otomatis dikabari)',
+            '• tolak ORD-XXXXXX — tandai ditolak (pembeli otomatis dikabari)',
             '• sudah bayar ORD-XXXXXX — pembayaran sah, DP lolos',
             '• tolak bayar ORD-XXXXXX — bukti bayar tidak sah',
             '• kapasitas inti 30 — ubah kuota harian tim inti',
             '• kapasitas tetangga 20 — ubah kuota harian perajin tetangga',
+            '',
+            'Contoh tanya dengan bahasa biasa:',
+            '• "sudah laku berapa ya hari ini?"',
+            '• "berapa orang yang pesan minggu ini?"',
+            '• "produk apa yang paling laku?"',
+            '• "pesanan mana yang belum lunas?"',
+            '',
+            'Kirim pesan ke pembeli (ditulis bebas):',
+            '• kabari pembeli ORD-XXXXXX bahwa pesanan sudah siap diambil',
+            '• kirim ke 628123456789 bahwa ongkir menyusul ya Kak',
         ]);
     }
 
@@ -583,8 +954,16 @@ class WorkshopAssistant
 
         $order->update(['status' => $status]);
 
-        return 'Pesanan '.$orderCode.' diperbarui menjadi '.$this->statusLabel($status)
-            .'. Dashboard pesanan sudah ikut berubah.';
+        // Pembeli ikut dikabari saat pesanan selesai/ditolak.
+        $notified = app(OrderNotifier::class)->notifyStatus($order->fresh(), $status);
+
+        $reply = 'Pesanan '.$orderCode.' diperbarui menjadi '.$this->statusLabel($status).'.';
+
+        if ($notified) {
+            $reply .= "\nPembeli (".$order->customer_name.') sudah otomatis kami kabari lewat WhatsApp.';
+        }
+
+        return $reply.' Dashboard sudah ikut diperbarui.';
     }
 
     /**
@@ -718,6 +1097,14 @@ class WorkshopAssistant
     private function statusLabel(string $status): string
     {
         return self::STATUS_LABELS[$status] ?? $status;
+    }
+
+    /**
+     * Label status pembayaran untuk dipakai layanan lain (mis. OrderNotifier).
+     */
+    public function paymentLabelFor(string $status): string
+    {
+        return $this->paymentLabel($status);
     }
 
     private function paymentLabel(string $status): string
