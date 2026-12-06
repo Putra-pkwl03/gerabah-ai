@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   description:
     "Gerabah buatan tangan dari Kasongan. Temukan karya pilihan atau rancang bentuk tembikar Anda sendiri.",
   icons: {
-    icon: "/favicon.png",
+    icon: "/logo-putih.png",
     shortcut: "/favicon.png",
     apple: "/favicon.png",
   },
