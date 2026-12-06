@@ -390,6 +390,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .studio-saved-heading strong { font-size: 9.9px; }
   .studio-saved-designs > span { display: flex; justify-content: space-between; gap: 8px; font-size: 9.9px; }
   .studio-saved-designs small { color: #90745f; font-size: 9.9px; }
+  .gallery-model-slot, .gallery-model-placeholder { width: 100%; height: 100%; }
+  .gallery-model-placeholder { background: #e1e9df; }
   .gallery-model { width: 100%; height: 100%; }
   .new-order-details { margin-bottom: 13px; padding: 0 16px; border: 1px solid #f0d3ba; border-radius: 13px; background: #fffaf4; box-shadow: 0 5px 16px rgb(128 69 37 / 7%); }
   .new-order-details summary { min-height: 62px; display: flex; align-items: center; gap: 10px; color: #904421; cursor: pointer; list-style: none; }

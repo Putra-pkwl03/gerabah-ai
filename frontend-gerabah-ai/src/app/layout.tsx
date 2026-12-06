@@ -14,9 +14,14 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "Gerabah Darno | Kasongan, Bantul",
+  title: "Gerabah AI",
   description:
     "Gerabah buatan tangan dari Kasongan. Temukan karya pilihan atau rancang bentuk tembikar Anda sendiri.",
+  icons: {
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
+    apple: "/favicon.png",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

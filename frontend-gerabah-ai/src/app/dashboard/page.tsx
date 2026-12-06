@@ -264,11 +264,35 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
   </div>;
 }
 
+function GalleryModel({ design }: { design: Design }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isNearViewport, setIsNearViewport] = useState(false);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsNearViewport(entry.isIntersecting),
+      { rootMargin: "100px" },
+    );
+    observer.observe(container);
+
+    return () => observer.disconnect();
+  }, []);
+
+  return <div ref={containerRef} className="gallery-model-slot">
+    {isNearViewport
+      ? <PotteryViewer className="gallery-model" parameters={design.params_json} />
+      : <div className="gallery-model-placeholder" aria-hidden="true" />}
+  </div>;
+}
+
 function Gallery({ designs }: { designs: Design[] }) {
   return <section className="dash-panel gallery-panel">
     <PanelHeading icon={Palette} title="Rancangan tersimpan" description="Karya dari studio dan permintaan pelanggan." trailing={<span className="status-pill">{designs.length} desain</span>} />
     {designs.length ? <div className="gallery-grid">{designs.map((design) => <article className="gallery-item" key={design.id}>
-      <div className={`gallery-swatch ${designShape(design)}`}><span className="gallery-design-code">{design.design_code}</span><PotteryViewer className="gallery-model" parameters={design.params_json} /></div>
+      <div className={`gallery-swatch ${designShape(design)}`}><span className="gallery-design-code">{design.design_code}</span><GalleryModel design={design} /></div>
       <div className="gallery-item-meta"><span>{design.source}</span><span>{design.est_minutes_per_unit} menit/unit</span></div>
       <h3>{design.title}</h3>
       <Link className="gallery-link" href={`/preview/${design.design_code}`}>Lihat rancangan <ArrowUpRight size={13} aria-hidden="true" /></Link>
