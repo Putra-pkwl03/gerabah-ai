@@ -11,6 +11,7 @@ import StorefrontHeader from "@/components/storefront-header";
 import StorefrontFooter from "@/components/storefront-footer";
 
 type ShapeType = "vas" | "kendi" | "mangkuk" | "pot" | "piring";
+type MotifType = "none" | "vertical_ribs" | "horizontal_grooves" | "spiral_groove" | "carved_waves" | "floral_carving" | "batik_kawung" | "batik_parang" | "batik_megamendung" | "leaf_carving";
 type DesignParameters = {
   shape_type?: ShapeType;
   height_cm?: number;
@@ -24,7 +25,8 @@ type DesignParameters = {
   wall_thickness_ratio?: number;
   color_hex?: string;
   finish?: string;
-  motif?: string;
+  motif?: MotifType;
+  motif_density?: number;
   surface_texture?: string;
   rim_style?: string;
   foot_style?: string;
@@ -168,7 +170,6 @@ export default function CustomDesignPage() {
               }}><X size={16} aria-hidden="true" /></button>
             </div>}
             {referenceError && <p className="reference-image-error" role="alert">{referenceError}</p>}
-            <small className="reference-image-privacy">Gambar dikirim ke Gemini untuk dianalisis dan tidak disimpan di server aplikasi.</small>
           </div>
           <label htmlFor="custom-prompt">{design ? "Apa yang ingin diubah dari desain ini?" : "Ceritakan desain yang kamu bayangkan"}</label>
           <textarea id="custom-prompt" required minLength={8} maxLength={1200} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={design ? "Contoh: ubah bentuk menjadi mangkuk lebar dan ganti warna menjadi hijau, pertahankan motifnya..." : "Contoh: vas tinggi warna tanah merah, badan membulat, leher kecil dengan garis melingkar..."} />

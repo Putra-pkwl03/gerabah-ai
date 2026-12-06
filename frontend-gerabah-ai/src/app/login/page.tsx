@@ -40,7 +40,7 @@ export default function LoginPage() {
       <aside className="login-aside" aria-label="Tentang Gerabah Darno">
         <Image className="login-aside-photo" src="/hero/bengkel-karya.png" alt="" aria-hidden="true" fill priority sizes="(max-width: 760px) 100vw, 54vw" />
         <Link className="login-brand" href="/" aria-label="Gerabah Darno, kembali ke beranda">
-          <Image className="login-brand-logo" src="/logo.png" alt="" aria-hidden="true" width={52} height={52} />
+          <Image className="login-brand-logo" src="/logo-putih.png" alt="" aria-hidden="true" width={52} height={52} />
           <span className="login-brand-name">GERABAH DARNO<small>KASONGAN, BANTUL</small></span>
         </Link>
         <div className="login-aside-copy">

@@ -7,6 +7,13 @@ import * as THREE from "three";
 
 type PotteryShape = "vase" | "kendi" | "bowl" | "plate";
 type ProfilePoint = { height_ratio: number; radius_ratio: number };
+type DecorationBand = {
+  height_ratio: number;
+  width_ratio: number;
+  pattern: "diamonds" | "triangles" | "chevrons" | "waves" | "dots" | "stripes";
+  color_hex: string;
+  accent_color_hex: string;
+};
 type PotteryParameters = {
   shape_type?: string;
   height_cm?: number;
@@ -35,9 +42,14 @@ type PotteryParameters = {
   spout_ratio?: number;
   detail_level?: number;
   profile_points?: ProfilePoint[];
+  motif_density?: number;
+  motif_placement?: "full" | "upper";
+  decoration_bands?: DecorationBand[];
 };
 type PotteryViewerProps = { shape?: PotteryShape; color?: string; className?: string; background?: string; parameters?: PotteryParameters };
 type SurfaceTextures = { colorMap: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+type DecorativeMotif = "floral_carving" | "leaf_carving" | "batik_kawung" | "batik_parang" | "batik_megamendung";
+const EMPTY_DECORATION_BANDS: DecorationBand[] = [];
 
 const profiles: Record<PotteryShape, [number, number][]> = {
   vase: [[0, 0], [0.23, 0.02], [0.37, 0.1], [0.48, 0.32], [0.52, 0.62], [0.44, 0.88], [0.29, 1.08], [0.24, 1.36], [0.27, 1.53], [0.22, 1.55]],
@@ -67,7 +79,198 @@ function getRadiusAtHeight(profile: ProfilePoint[], heightRatio: number) {
   return points[points.length - 1].radius_ratio;
 }
 
-function createSurfaceTextures(color: string, motif: string, surfaceTexture: string, finish: string, detailLevel: number): SurfaceTextures {
+function drawDecorativeMotif(
+  context: CanvasRenderingContext2D,
+  motif: DecorativeMotif,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  isBumpMap: boolean,
+) {
+  const centerX = x + width / 2;
+  const centerY = y + height / 2;
+  const petal = (angle: number) => {
+    context.save();
+    context.rotate(angle);
+    context.beginPath();
+    context.ellipse(0, -height * 0.18, width * 0.13, height * 0.18, 0, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+    context.restore();
+  };
+
+  context.save();
+  context.translate(centerX, centerY);
+  context.strokeStyle = isBumpMap ? "#555555" : "rgba(70, 34, 20, 0.72)";
+  context.fillStyle = isBumpMap ? "#a4a4a4" : "rgba(244, 211, 176, 0.36)";
+  context.lineWidth = Math.max(1.3, Math.min(width, height) * 0.035);
+  context.lineCap = "round";
+  context.lineJoin = "round";
+
+  if (motif === "floral_carving") {
+    for (let index = 0; index < 8; index++) {
+      petal((Math.PI * 2 * index) / 8);
+    }
+    context.beginPath();
+    context.arc(0, 0, Math.min(width, height) * 0.07, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+  } else if (motif === "batik_kawung") {
+    for (let index = 0; index < 4; index++) {
+      petal((Math.PI * 2 * index) / 4);
+    }
+    context.beginPath();
+    context.moveTo(0, -height * 0.09);
+    context.lineTo(width * 0.08, 0);
+    context.lineTo(0, height * 0.09);
+    context.lineTo(-width * 0.08, 0);
+    context.closePath();
+    context.fill();
+    context.stroke();
+  } else if (motif === "leaf_carving") {
+    context.beginPath();
+    context.moveTo(0, height * 0.38);
+    context.quadraticCurveTo(width * 0.04, 0, 0, -height * 0.38);
+    context.stroke();
+    for (let index = 0; index < 3; index++) {
+      const leafY = height * (0.22 - index * 0.2);
+      for (const direction of [-1, 1]) {
+        context.save();
+        context.translate(direction * width * 0.06, leafY);
+        context.rotate(direction * -0.75);
+        context.beginPath();
+        context.ellipse(0, 0, width * 0.075, height * 0.14, 0, 0, Math.PI * 2);
+        context.fill();
+        context.stroke();
+        context.restore();
+      }
+    }
+  } else if (motif === "batik_parang") {
+    for (let index = -1; index <= 1; index++) {
+      const offset = index * height * 0.28;
+      context.beginPath();
+      context.moveTo(-width * 0.48, height * 0.34 + offset);
+      context.bezierCurveTo(-width * 0.14, height * 0.2 + offset, -width * 0.12, -height * 0.16 + offset, width * 0.48, -height * 0.34 + offset);
+      context.stroke();
+      context.beginPath();
+      context.moveTo(-width * 0.4, height * 0.43 + offset);
+      context.lineTo(-width * 0.27, height * 0.31 + offset);
+      context.lineTo(-width * 0.18, height * 0.4 + offset);
+      context.stroke();
+    }
+  } else {
+    for (let index = 0; index < 4; index++) {
+      const radiusX = width * (0.22 + index * 0.055);
+      const radiusY = height * (0.12 + index * 0.025);
+      context.beginPath();
+      context.ellipse(0, -height * 0.1, radiusX, radiusY, 0, Math.PI, 0);
+      context.stroke();
+    }
+    context.beginPath();
+    context.arc(0, height * 0.02, width * 0.1, Math.PI * 1.05, Math.PI * 1.95);
+    context.stroke();
+  }
+
+  context.restore();
+}
+
+function drawDecorationBand(
+  colorContext: CanvasRenderingContext2D,
+  bumpContext: CanvasRenderingContext2D,
+  band: DecorationBand,
+  size: number,
+  density: number,
+) {
+  const bandHeight = size * clamp(band.width_ratio, 0.01, 0.2);
+  const centerY = (1 - clamp(band.height_ratio, 0.05, 0.95)) * size;
+  const top = clamp(centerY - bandHeight / 2, 0, size - bandHeight);
+  const columns = 10 + density * 3;
+  const cellWidth = size / columns;
+  const centerX = (index: number) => index * cellWidth + cellWidth / 2;
+  const centerBandY = top + bandHeight / 2;
+
+  colorContext.fillStyle = band.color_hex;
+  colorContext.fillRect(0, top, size, bandHeight);
+  bumpContext.fillStyle = "#808080";
+  bumpContext.fillRect(0, top, size, bandHeight);
+
+  for (const [context, isBumpMap] of [[colorContext, false], [bumpContext, true]] as const) {
+    context.save();
+    context.beginPath();
+    context.rect(0, top, size, bandHeight);
+    context.clip();
+    context.strokeStyle = isBumpMap ? "#555555" : band.accent_color_hex;
+    context.fillStyle = isBumpMap ? "#a0a0a0" : band.accent_color_hex;
+    context.lineWidth = Math.max(1.5, bandHeight * 0.055);
+    context.lineJoin = "miter";
+
+    if (band.pattern === "diamonds") {
+      for (let index = 0; index < columns; index++) {
+        const x = centerX(index);
+        context.beginPath();
+        context.moveTo(x, top + bandHeight * 0.08);
+        context.lineTo(x + cellWidth * 0.42, centerBandY);
+        context.lineTo(x, top + bandHeight * 0.92);
+        context.lineTo(x - cellWidth * 0.42, centerBandY);
+        context.closePath();
+        context.fill();
+        context.stroke();
+        context.beginPath();
+        context.arc(x, centerBandY, Math.max(1.5, bandHeight * 0.07), 0, Math.PI * 2);
+        context.fillStyle = isBumpMap ? "#5b5b5b" : band.color_hex;
+        context.fill();
+        context.fillStyle = isBumpMap ? "#a0a0a0" : band.accent_color_hex;
+      }
+    } else if (band.pattern === "triangles") {
+      for (let index = 0; index < columns; index++) {
+        const x = index * cellWidth;
+        context.beginPath();
+        context.moveTo(x, top);
+        context.lineTo(x + cellWidth, top);
+        context.lineTo(x + cellWidth / 2, top + bandHeight);
+        context.closePath();
+        context.fill();
+        context.stroke();
+      }
+    } else if (band.pattern === "chevrons") {
+      context.beginPath();
+      for (let index = 0; index <= columns * 2; index++) {
+        const x = (index / (columns * 2)) * size;
+        const y = top + (index % 2 === 0 ? bandHeight * 0.12 : bandHeight * 0.88);
+        if (index === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      }
+      context.stroke();
+    } else if (band.pattern === "waves") {
+      context.beginPath();
+      for (let x = 0; x <= size; x += 2) {
+        const y = centerBandY + Math.sin((x / size) * Math.PI * 2 * columns) * bandHeight * 0.3;
+        if (x === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      }
+      context.stroke();
+    } else if (band.pattern === "dots") {
+      for (let index = 0; index < columns; index++) {
+        context.beginPath();
+        context.arc(centerX(index), centerBandY, bandHeight * 0.18, 0, Math.PI * 2);
+        context.fill();
+      }
+    } else {
+      for (let index = 0; index <= columns; index++) {
+        const x = index * cellWidth;
+        context.beginPath();
+        context.moveTo(x, top);
+        context.lineTo(x, top + bandHeight);
+        context.stroke();
+      }
+    }
+
+    context.restore();
+  }
+}
+
+function createSurfaceTextures(color: string, motif: string, surfaceTexture: string, finish: string, detailLevel: number, motifDensity: number, motifPlacement: "full" | "upper", decorationBands: DecorationBand[]): SurfaceTextures {
   const size = 512;
   const colorCanvas = document.createElement("canvas");
   const bumpCanvas = document.createElement("canvas");
@@ -86,29 +289,33 @@ function createSurfaceTextures(color: string, motif: string, surfaceTexture: str
   bumpContext.fillRect(0, 0, size, size);
 
   const detail = clamp(Math.round(detailLevel), 1, 5);
-  const ribCount = 8 + detail * 2;
-  if (motif === "vertical_ribs" || surfaceTexture === "ribbed") {
+  const density = clamp(Math.round(motifDensity), 1, 5);
+  decorationBands.forEach((band) => drawDecorationBand(colorContext, bumpContext, band, size, density));
+  const motifStartY = 0;
+  const motifHeight = motifPlacement === "upper" ? size * 0.32 : size;
+  const ribCount = 8 + density * 2;
+  if ((motif === "vertical_ribs" && decorationBands.length === 0) || surfaceTexture === "ribbed") {
     for (let index = 0; index <= ribCount; index++) {
       const x = (index / ribCount) * size;
       colorContext.strokeStyle = index % 2 === 0 ? "rgba(77, 39, 24, 0.18)" : "rgba(255, 230, 202, 0.16)";
       colorContext.lineWidth = 3;
       colorContext.beginPath();
-      colorContext.moveTo(x, 0);
-      colorContext.lineTo(x, size);
+      colorContext.moveTo(x, surfaceTexture === "ribbed" ? 0 : motifStartY);
+      colorContext.lineTo(x, surfaceTexture === "ribbed" ? size : motifStartY + motifHeight);
       colorContext.stroke();
       bumpContext.strokeStyle = index % 2 === 0 ? "#626262" : "#aaaaaa";
       bumpContext.lineWidth = 4;
       bumpContext.beginPath();
-      bumpContext.moveTo(x, 0);
-      bumpContext.lineTo(x, size);
+      bumpContext.moveTo(x, surfaceTexture === "ribbed" ? 0 : motifStartY);
+      bumpContext.lineTo(x, surfaceTexture === "ribbed" ? size : motifStartY + motifHeight);
       bumpContext.stroke();
     }
   }
 
-  if (motif === "horizontal_grooves") {
-    const grooveCount = 4 + detail * 2;
+  if (motif === "horizontal_grooves" && decorationBands.length === 0) {
+    const grooveCount = 4 + density * 2;
     for (let index = 1; index <= grooveCount; index++) {
-      const y = (index / (grooveCount + 1)) * size;
+      const y = motifStartY + (index / (grooveCount + 1)) * motifHeight;
       colorContext.strokeStyle = "rgba(74, 37, 23, 0.28)";
       colorContext.lineWidth = 3;
       colorContext.beginPath();
@@ -124,14 +331,14 @@ function createSurfaceTextures(color: string, motif: string, surfaceTexture: str
     }
   }
 
-  if (motif === "spiral_groove" || motif === "carved_waves") {
-    const waveCount = 3 + detail;
+  if ((motif === "spiral_groove" || motif === "carved_waves") && decorationBands.length === 0) {
+    const waveCount = 3 + density;
     for (let index = 1; index <= waveCount; index++) {
-      const baseY = (index / (waveCount + 1)) * size;
+      const baseY = motifStartY + (index / (waveCount + 1)) * motifHeight;
       for (const context of [colorContext, bumpContext]) {
         context.beginPath();
         for (let x = 0; x <= size; x += 4) {
-          const y = baseY + Math.sin((x / size) * Math.PI * 6) * size * 0.012;
+          const y = baseY + Math.sin((x / size) * Math.PI * 6) * motifHeight * 0.035;
           if (x === 0) context.moveTo(x, y);
           else context.lineTo(x, y);
         }
@@ -142,7 +349,23 @@ function createSurfaceTextures(color: string, motif: string, surfaceTexture: str
     }
   }
 
-  let seed = [...`${color}:${motif}:${surfaceTexture}:${detail}`].reduce((value, character) => (value * 31 + character.charCodeAt(0)) >>> 0, 7);
+  const decorativeMotifs: DecorativeMotif[] = ["floral_carving", "leaf_carving", "batik_kawung", "batik_parang", "batik_megamendung"];
+  if (decorativeMotifs.includes(motif as DecorativeMotif) && decorationBands.length === 0) {
+    const columns = 2 + density * 2;
+    const rows = 2 + density;
+    const cellWidth = size / columns;
+    const cellHeight = motifHeight / rows;
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        const x = column * cellWidth;
+        const y = motifStartY + row * cellHeight;
+        drawDecorativeMotif(colorContext, motif as DecorativeMotif, x, y, cellWidth, cellHeight, false);
+        drawDecorativeMotif(bumpContext, motif as DecorativeMotif, x, y, cellWidth, cellHeight, true);
+      }
+    }
+  }
+
+  let seed = [...`${color}:${motif}:${surfaceTexture}:${detail}:${density}`].reduce((value, character) => (value * 31 + character.charCodeAt(0)) >>> 0, 7);
   const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 0x100000000;
@@ -186,16 +409,18 @@ function Vessel({ shape, color, parameters }: { shape: PotteryShape; color: stri
   const shoulder = clamp(parameters?.shoulder_ratio ?? 0.86, 0.35, 1.15);
   const diameterCm = parameters?.diameter_cm ?? (shape === "plate" ? 30 : 24);
   const heightCm = parameters?.height_cm ?? (shape === "plate" ? 6 : 50);
-  const diameterScale = clamp(diameterCm / 24, 0.65, 1.8);
-  const heightScale = shape === "plate"
-    ? clamp(heightCm / 18.6, 0.1, 2.2)
-    : clamp(heightCm / 50, 0.65, 2.2);
-  const bodyHeight = heightScale * 1.55;
-  const verticalOffset = shape === "plate" ? -bodyHeight / 2 : shape === "bowl" ? -0.45 : -0.78;
+  const dimensionScale = Math.max(heightCm, diameterCm);
+  const diameterScale = diameterCm / dimensionScale;
+  const heightScale = heightCm / dimensionScale;
+  const bodyHeight = heightScale * 2;
+  const verticalOffset = -bodyHeight / 2;
   const motif = parameters?.motif ?? "none";
   const surfaceTexture = parameters?.surface_texture ?? "smooth";
   const finish = parameters?.finish ?? "matte";
   const detailLevel = parameters?.detail_level ?? 3;
+  const motifDensity = clamp(parameters?.motif_density ?? 3, 1, 5);
+  const motifPlacement = parameters?.motif_placement ?? "full";
+  const decorationBands = parameters?.decoration_bands ?? EMPTY_DECORATION_BANDS;
   const rimFlareRatio = parameters?.rim_flare_ratio ?? 1.04;
   const customProfile = parameters?.profile_points;
   const surfaceMaterial = useRef<THREE.MeshStandardMaterial>(null);
@@ -222,7 +447,7 @@ function Vessel({ shape, color, parameters }: { shape: PotteryShape; color: stri
     const points = profile.map((point) => new THREE.Vector2(point.radius_ratio * diameterScale, point.height_ratio * bodyHeight));
     const lathe = new THREE.LatheGeometry(points, 72);
     const position = lathe.attributes.position;
-    const ribCount = 8 + detailLevel * 2;
+    const ribCount = 8 + motifDensity * 2;
     lathe.computeBoundingBox();
     const heightRange = (lathe.boundingBox?.max.y ?? 1) - (lathe.boundingBox?.min.y ?? 0) || 1;
 
@@ -232,11 +457,12 @@ function Vessel({ shape, color, parameters }: { shape: PotteryShape; color: stri
       const z = position.getZ(index);
       const angle = Math.atan2(z, x);
       const heightRatio = (y - (lathe.boundingBox?.min.y ?? 0)) / heightRange;
+      const inMotifArea = motifPlacement === "full" || heightRatio >= 0.68;
       let displacement = 0;
 
-      if (motif === "vertical_ribs" || surfaceTexture === "ribbed") displacement += Math.cos(angle * ribCount) * 0.018;
-      if (motif === "horizontal_grooves") displacement += Math.cos(heightRatio * 58) * 0.01;
-      if (motif === "spiral_groove" || motif === "carved_waves") displacement += Math.cos(angle * 7 + heightRatio * 24) * 0.014;
+      if (((motif === "vertical_ribs" && inMotifArea && decorationBands.length === 0) || surfaceTexture === "ribbed")) displacement += Math.cos(angle * ribCount) * 0.018;
+      if (motif === "horizontal_grooves" && inMotifArea && decorationBands.length === 0) displacement += Math.cos(heightRatio * (32 + motifDensity * 8)) * 0.01;
+      if ((motif === "spiral_groove" || motif === "carved_waves") && inMotifArea && decorationBands.length === 0) displacement += Math.cos(angle * (4 + motifDensity) + heightRatio * (12 + motifDensity * 4)) * 0.014;
       if (surfaceTexture === "hammered") displacement += Math.sin(angle * 19) * Math.sin(heightRatio * 37) * 0.007;
 
       position.setXYZ(index, x * (1 + displacement), y, z * (1 + displacement));
@@ -245,7 +471,7 @@ function Vessel({ shape, color, parameters }: { shape: PotteryShape; color: stri
     position.needsUpdate = true;
     lathe.computeVertexNormals();
     return lathe;
-  }, [profile, diameterScale, bodyHeight, motif, surfaceTexture, detailLevel]);
+  }, [profile, diameterScale, bodyHeight, motif, surfaceTexture, motifDensity, motifPlacement, decorationBands]);
 
   const baseGeometry = useMemo(() => {
     const baseRadius = getRadiusAtHeight(profile, 0) * diameterScale;
@@ -266,14 +492,15 @@ function Vessel({ shape, color, parameters }: { shape: PotteryShape; color: stri
       material.needsUpdate = true;
     }
 
-    if (motif === "none" && surfaceTexture === "smooth" && finish !== "speckled") return;
+    if (motif === "none" && decorationBands.length === 0 && surfaceTexture === "smooth" && finish !== "speckled") return;
 
-    const textures = createSurfaceTextures(color, motif, surfaceTexture, finish, detailLevel);
+    const textures = createSurfaceTextures(color, motif, surfaceTexture, finish, detailLevel, motifDensity, motifPlacement, decorationBands);
     for (const material of materials) {
+      if (material === baseMaterial.current && decorationBands.length > 0) continue;
       material.color.set("#ffffff");
       material.map = textures.colorMap;
       material.bumpMap = textures.bumpMap;
-      material.bumpScale = 0.035;
+      material.bumpScale = decorationBands.length > 0 || motif.endsWith("_carving") || motif.startsWith("batik_") ? 0.055 : 0.035;
       material.needsUpdate = true;
     }
 
@@ -281,7 +508,7 @@ function Vessel({ shape, color, parameters }: { shape: PotteryShape; color: stri
       textures.colorMap.dispose();
       textures.bumpMap.dispose();
     };
-  }, [color, motif, surfaceTexture, finish, detailLevel, hasBaseCap]);
+  }, [color, motif, surfaceTexture, finish, detailLevel, motifDensity, motifPlacement, decorationBands, hasBaseCap]);
   const rimRadius = getRadiusAtHeight(profile, 1) * diameterScale * (parameters?.rim_style === "flared" ? (parameters.rim_flare_ratio ?? 1.25) : 1);
   const baseY = verticalOffset + Math.min(...profile.map((point) => point.height_ratio)) * bodyHeight;
   const rimY = verticalOffset + bodyHeight;
@@ -355,10 +582,9 @@ export default function PotteryViewer({ shape = "vase", color = "#ad563f", class
         : parameters?.shape_type === "pot"
           ? "kendi"
           : shape;
-  const plateHeightScale = clamp((parameters?.height_cm ?? 6) / 18.6, 0.1, 2.2);
-  const shadowY = generatedShape === "plate"
-    ? -(plateHeightScale * 1.55) / 2 - 0.03
-    : generatedShape === "bowl" ? -0.42 : -0.81;
+  const heightCm = parameters?.height_cm ?? (generatedShape === "plate" ? 6 : 50);
+  const diameterCm = parameters?.diameter_cm ?? (generatedShape === "plate" ? 30 : 24);
+  const shadowY = -(heightCm / Math.max(heightCm, diameterCm)) - 0.03;
 
   return (
     <div className={className} style={{ position: "relative" }}>

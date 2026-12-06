@@ -59,6 +59,16 @@ function designShape(design?: Design | Product["design"]) {
   return "silhouette-tall";
 }
 
+function promptShape(prompt: string) {
+  const text = prompt.toLowerCase();
+  if (text.includes("piring") || text.includes("plate")) return "piring";
+  if (text.includes("mangkuk") || text.includes("bowl")) return "mangkuk";
+  if (text.includes("kendi")) return "kendi";
+  if (text.includes("pot")) return "pot";
+  if (text.includes("vas") || text.includes("vase")) return "vas";
+  return undefined;
+}
+
 function PageHeading({ section, onNewOrder }: { section: DashboardSection; onNewOrder: () => void }) {
   const titles: Record<Exclude<DashboardSection, "overview">, string> = {
     studio: "Studio ide 3D",
@@ -156,22 +166,52 @@ function Overview({ data, onOpenOrders, onSaveCapacity }: { data: OverviewData; 
 }
 
 function Studio({ products, onReload }: { products: Product[]; onReload: () => void }) {
-  const [provider, setProvider] = useState<"gemini" | "groq">("groq");
-  const [shape, setShape] = useState<"vase" | "kendi" | "bowl">("vase");
+  const [shape, setShape] = useState<"auto" | "vase" | "kendi" | "bowl" | "plate">("auto");
   const [color, setColor] = useState("#ad563f");
   const [prompt, setPrompt] = useState("");
   const [height, setHeight] = useState(42);
   const [diameter, setDiameter] = useState(22);
+  const [customColor, setCustomColor] = useState(false);
+  const [customHeight, setCustomHeight] = useState(false);
+  const [customDiameter, setCustomDiameter] = useState(false);
   const [generated, setGenerated] = useState<Design | null>(null);
   const [busy, setBusy] = useState(false);
   const [productName, setProductName] = useState("");
   const [productPrice, setProductPrice] = useState(0);
+  const selectedShape = shape === "auto"
+    ? promptShape(prompt) ?? generated?.params_json.shape_type ?? "vas"
+    : ({ vase: "vas", kendi: "kendi", bowl: "mangkuk", plate: "piring" } as const)[shape];
+  const viewerShape = selectedShape === "piring"
+    ? "plate"
+    : selectedShape === "mangkuk"
+      ? "bowl"
+      : selectedShape === "kendi" || selectedShape === "pot"
+        ? "kendi"
+        : "vase";
+  const previewParameters: DesignParams = {
+    ...generated?.params_json,
+    shape_type: selectedShape,
+    height_cm: height,
+    diameter_cm: diameter,
+    color_hex: color,
+    ...(generated?.params_json.shape_type === selectedShape ? {} : { profile_points: undefined }),
+  };
+
   async function previewDesign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     try {
-      const result = await adminApi<{ data: Design }>("designs/generate", { method: "POST", body: JSON.stringify({ provider, prompt_text: prompt, shape_type: shape === "vase" ? "vas" : shape === "bowl" ? "mangkuk" : "kendi", height_cm: height, diameter_cm: diameter, color_hex: color }) });
+      const result = await adminApi<{ data: Design }>("designs/generate", { method: "POST", body: JSON.stringify({
+        prompt_text: prompt,
+        ...(shape !== "auto" || promptShape(prompt) ? { shape_type: selectedShape } : {}),
+        ...(customHeight ? { height_cm: height } : {}),
+        ...(customDiameter ? { diameter_cm: diameter } : {}),
+        ...(customColor ? { color_hex: color } : {}),
+      }) });
       setGenerated(result.data);
+      if (!customHeight) setHeight(Number(result.data.params_json.height_cm ?? height));
+      if (!customDiameter) setDiameter(Number(result.data.params_json.diameter_cm ?? diameter));
+      if (!customColor && typeof result.data.params_json.color_hex === "string") setColor(result.data.params_json.color_hex);
       setProductName(result.data.title);
       setProductPrice(Number(result.data.estimated_price));
       void showSuccess("Desain berhasil dibuat", `Kode desain ${result.data.design_code} siap diterbitkan.`);
@@ -207,17 +247,16 @@ function Studio({ products, onReload }: { products: Product[]; onReload: () => v
         <div className="studio-viewer-title"><span className="studio-viewer-icon"><Boxes size={16} aria-hidden="true" /></span><span><strong>Pratinjau 3D</strong><small>{generated ? `Desain ${generated.design_code}` : "Putar untuk melihat dari berbagai sudut"}</small></span></div>
         <span className="studio-viewer-state"><i /> Interaktif</span>
       </div>
-      <PotteryViewer className="studio-viewer-canvas" shape={shape} color={color} parameters={generated?.params_json} />
+      <PotteryViewer className="studio-viewer-canvas" shape={viewerShape} color={color} parameters={previewParameters} />
     </section>
     <section className="studio-form">
       <form className="studio-generate-form" onSubmit={previewDesign}>
       <div className="studio-section-heading"><span className="studio-section-icon"><Sparkles size={16} aria-hidden="true" /></span><div><h2>Rancang bentuk</h2><p>Mulai dari ide, lalu sesuaikan detail gerabahnya.</p></div></div>
       <div className="form-field"><label htmlFor="design-prompt">Catatan desain</label><textarea id="design-prompt" required minLength={8} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Contoh: vas tinggi dengan bahu membulat..." /></div>
-      <div className="form-field"><label htmlFor="studio-provider">Mesin desain AI</label><select id="studio-provider" value={provider} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="groq">Groq · Qwen 3.8 27B</option><option value="gemini">Gemini · Flash Lite</option></select></div>
-      <div className="form-field"><label htmlFor="design-shape">Siluet</label><select id="design-shape" value={shape} onChange={(event) => setShape(event.target.value as typeof shape)}><option value="vase">Vas ramping</option><option value="kendi">Kendi bulat</option><option value="bowl">Mangkuk lebar</option></select></div>
-      <div className="form-split"><div className="form-field"><label htmlFor="design-height">Tinggi · {height} cm</label><input id="design-height" type="range" min="10" max="100" value={height} onChange={(event) => setHeight(Number(event.target.value))} /></div><div className="form-field"><label htmlFor="design-diameter">Diameter · {diameter} cm</label><input id="design-diameter" type="range" min="8" max="60" value={diameter} onChange={(event) => setDiameter(Number(event.target.value))} /></div></div>
-      <div className="form-field"><label htmlFor="design-color">Warna tanah</label><div className="color-control"><input id="design-color" type="color" value={color} onChange={(event) => setColor(event.target.value)} /><span>{color.toUpperCase()}</span></div></div>
-      <button className="button button-dark" type="submit" disabled={busy}><Sparkles size={14} /> {busy ? "AI sedang merancang..." : `Generate dengan ${provider === "groq" ? "Qwen 3.8" : "Gemini Flash Lite"}`} <ArrowRight size={14} /></button>
+      <div className="form-field"><label htmlFor="design-shape">Siluet</label><select id="design-shape" value={shape} onChange={(event) => setShape(event.target.value as typeof shape)}><option value="auto">Ikuti catatan desain</option><option value="vase">Vas ramping</option><option value="kendi">Kendi bulat</option><option value="bowl">Mangkuk lebar</option><option value="plate">Piring saji</option></select></div>
+      <div className="form-split"><div className="form-field"><label htmlFor="design-height">Tinggi · {height} cm</label><input id="design-height" type="range" min="5" max="200" value={height} onChange={(event) => { setHeight(Number(event.target.value)); setCustomHeight(true); }} /></div><div className="form-field"><label htmlFor="design-diameter">Diameter · {diameter} cm</label><input id="design-diameter" type="range" min="4" max="150" value={diameter} onChange={(event) => { setDiameter(Number(event.target.value)); setCustomDiameter(true); }} /></div></div>
+      <div className="form-field"><label htmlFor="design-color">Warna tanah</label><div className="color-control"><input id="design-color" type="color" value={color} onChange={(event) => { setColor(event.target.value); setCustomColor(true); }} /><span>{color.toUpperCase()}</span></div></div>
+      <button className="button button-dark" type="submit" disabled={busy}><Sparkles size={14} /> {busy ? "AI sedang merancang..." : "Generate desain 3D"} <ArrowRight size={14} /></button>
       </form>
       {generated && <form className="publish-form" onSubmit={publish}><div className="studio-section-heading"><span className="studio-section-icon"><PackageCheck size={16} aria-hidden="true" /></span><div><h3>Terbitkan ke katalog</h3><p>Jadikan rancangan ini produk bengkel.</p></div></div><div className="form-field"><label htmlFor="publish-name">Nama produk</label><input id="publish-name" value={productName} onChange={(event) => setProductName(event.target.value)} required /></div><div className="form-field"><label htmlFor="publish-price">Harga dasar (Rp)</label><input id="publish-price" type="number" min="0" value={productPrice} onChange={(event) => setProductPrice(Number(event.target.value))} required /></div><button type="submit" disabled={busy}>Terbitkan produk <ArrowUpRight size={13} /></button></form>}
       <div className="studio-saved-designs"><div className="studio-saved-heading"><Palette size={15} aria-hidden="true" /><strong>Produk katalog</strong></div>{products.slice(0, 4).map((product) => <span key={product.id}>{product.name}<small>{productPriceLabel(product.price)}</small></span>)}</div>
@@ -431,7 +470,8 @@ function ProductManager({ products, onReload }: { products: Product[]; onReload:
 function Settings({ settings, onSave }: { settings: Record<string, string>; onSave: (settings: Record<string, string>) => Promise<void> }) {
   const [form, setForm] = useState(settings);
   const [saving, setSaving] = useState(false);
-  function change(key: string, value: string) { setForm((previous) => ({ ...previous, [key]: value })); }
+  const [saved, setSaved] = useState("");
+  function change(key: string, value: string) { setForm((previous) => ({ ...previous, [key]: value })); setSaved(""); }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const confirmed = await confirmAction({
@@ -444,6 +484,7 @@ function Settings({ settings, onSave }: { settings: Record<string, string>; onSa
     setSaving(true);
     try {
       await onSave(form);
+      setSaved("Perubahan berhasil disimpan.");
       void showSuccess("Pengaturan tersimpan", "Informasi bengkel berhasil diperbarui.");
     } catch (reason) {
       reportDashboardError(reason, "Pengaturan belum berhasil disimpan.");
@@ -452,16 +493,16 @@ function Settings({ settings, onSave }: { settings: Record<string, string>; onSa
     }
   }
 
+  return <div className="settings-layout"><form className="settings-form" onSubmit={submit}><div className="settings-heading"><span className="settings-heading-icon"><Store size={17} aria-hidden="true" /></span><div><h2>Informasi bengkel</h2><p>Kontak, lokasi, dan ketentuan untuk pelanggan.</p></div></div><div className="form-field"><label htmlFor="shop-whatsapp">Nomor WhatsApp internasional</label><input id="shop-whatsapp" value={form.wa_bot_number ?? ""} onChange={(event) => change("wa_bot_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-admin">Nomor WhatsApp Pak Darno (perintah bot)</label><input id="shop-admin" placeholder="628xxxxxxxxxx" value={form.admin_wa_number ?? ""} onChange={(event) => change("admin_wa_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-policy">Kebijakan pengiriman</label><textarea id="shop-policy" value={form.shipping_warranty_policy ?? ""} onChange={(event) => change("shipping_warranty_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-dp">Kebijakan uang muka</label><textarea id="shop-dp" value={form.dp_policy ?? ""} onChange={(event) => change("dp_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-address"><MapPin size={12} aria-hidden="true" /> Alamat bengkel</label><input id="shop-address" value={form.workshop_address ?? ""} onChange={(event) => change("workshop_address", event.target.value)} /></div><button className="button button-dark" type="submit" disabled={saving}>{saving ? "Menyimpan..." : <>Simpan perubahan <ArrowRight size={14} /></>}</button><p className="form-notice" aria-live="polite">{saved}</p></form><aside className="policy-note"><div className="policy-note-heading"><span><MessageCircle size={16} aria-hidden="true" /></span><div><strong>Perintah WhatsApp Pak Darno</strong><p>Kirim dari nomor admin yang terdaftar.</p></div></div><div className="command-list"><span><code>slot</code> cek kapasitas dan sisa slot</span><span><code>rekap</code> jumlah pesanan per status</span><span><code>pesanan</code> antrean pesanan terdekat</span><span><code>bayar</code> bukti bayar & DP yang menunggu</span><span><code>order ORD-XXXXXX</code> detail satu pesanan</span><span><code>proses ORD-XXXXXX</code> tandai dikerjakan</span><span><code>selesai ORD-XXXXXX</code> tandai selesai</span><span><code>tolak ORD-XXXXXX</code> tandai ditolak</span><span><code>sudah bayar ORD-XXXXXX</code> pembayaran sah, DP lolos</span><span><code>tolak bayar ORD-XXXXXX</code> bukti bayar tidak sah</span><span><code>kapasitas inti 30</code> ubah kuota harian tim inti</span><span><code>kapasitas tetangga 20</code> ubah kuota perajin tetangga</span></div><small className="policy-note-foot">Bot pelanggan sudah aktif: katalog, slot, pengiriman, alamat, bayar, pesanan dari tombol katalog dan tautan pratinjau desain, serta pembacaan bukti transfer. Pesanan di atas 1.000 unit otomatis berstatus <strong>Menunggu DP</strong> (DP 50–60%) sampai kamu menandai pembayarannya sah.</small></aside></div>;
 
-  return <div className="settings-layout"><form className="settings-form" onSubmit={submit}><div className="settings-heading"><span className="settings-heading-icon"><Store size={17} aria-hidden="true" /></span><div><h2>Informasi bengkel</h2><p>Kontak, lokasi, dan ketentuan untuk pelanggan.</p></div></div><div className="form-field"><label htmlFor="shop-whatsapp">Nomor WhatsApp internasional</label><input id="shop-whatsapp" value={form.wa_bot_number ?? ""} onChange={(event) => change("wa_bot_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-admin">Nomor WhatsApp Pak Darno (perintah bot)</label><input id="shop-admin" placeholder="628xxxxxxxxxx" value={form.admin_wa_number ?? ""} onChange={(event) => change("admin_wa_number", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-policy">Kebijakan pengiriman</label><textarea id="shop-policy" value={form.shipping_warranty_policy ?? ""} onChange={(event) => change("shipping_warranty_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-dp">Kebijakan uang muka</label><textarea id="shop-dp" value={form.dp_policy ?? ""} onChange={(event) => change("dp_policy", event.target.value)} /></div><div className="form-field"><label htmlFor="shop-address"><MapPin size={12} aria-hidden="true" /> Alamat bengkel</label><input id="shop-address" value={form.workshop_address ?? ""} onChange={(event) => change("workshop_address", event.target.value)} /></div><button className="button button-dark" type="submit" disabled={saving}>{saving ? "Menyimpan..." : "Simpan perubahan"} <ArrowRight size={14} /></button></form><aside className="policy-note"><div className="policy-note-heading"><span><MessageCircle size={16} aria-hidden="true" /></span><div><strong>Perintah WhatsApp Pak Darno</strong><p>Kirim dari nomor admin yang terdaftar.</p></div></div><div className="command-list"><span><code>slot</code> cek kapasitas dan sisa slot</span><span><code>rekap</code> jumlah pesanan per status</span><span><code>pesanan</code> antrean pesanan terdekat</span><span><code>bayar</code> bukti bayar & DP yang menunggu</span><span><code>order ORD-XXXXXX</code> detail satu pesanan</span><span><code>proses ORD-XXXXXX</code> tandai dikerjakan</span><span><code>selesai ORD-XXXXXX</code> tandai selesai</span><span><code>tolak ORD-XXXXXX</code> tandai ditolak</span><span><code>sudah bayar ORD-XXXXXX</code> pembayaran sah, DP lolos</span><span><code>tolak bayar ORD-XXXXXX</code> bukti bayar tidak sah</span><span><code>kapasitas inti 30</code> ubah kuota harian tim inti</span><span><code>kapasitas tetangga 20</code> ubah kuota perajin tetangga</span></div><small className="policy-note-foot">Bot pelanggan sudah aktif: katalog, slot, pengiriman, alamat, bayar, pesanan dari tombol katalog dan tautan pratinjau desain, serta pembacaan bukti transfer. Pesanan di atas 1.000 unit otomatis berstatus <strong>Menunggu DP</strong> (DP 50–60%) sampai kamu menandai pembayarannya sah.</small></aside></div>;
 }
-
-
 
 export default function DashboardPage() {
   const router = useRouter();
   const sessionExpiredAlert = useRef(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
   const [section, setSection] = useState<DashboardSection>("overview");
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [overview, setOverview] = useState<OverviewData>(emptyOverview);
   const [products, setProducts] = useState<Product[]>([]);
   const [designs, setDesigns] = useState<Design[]>([]);
@@ -471,6 +512,27 @@ export default function DashboardPage() {
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const activeLabel = navItems.find((item) => item.id === section)?.label ?? "Ringkasan";
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+
+    function closeOnPointerDown(event: PointerEvent) {
+      if (profileMenuRef.current && event.target instanceof Node && !profileMenuRef.current.contains(event.target)) {
+        setProfileMenuOpen(false);
+      }
+    }
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setProfileMenuOpen(false);
+    }
+
+    document.addEventListener("pointerdown", closeOnPointerDown);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnPointerDown);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [profileMenuOpen]);
+
   useEffect(() => {
     const expire = () => {
       if (sessionExpiredAlert.current) return;
@@ -557,10 +619,34 @@ export default function DashboardPage() {
       <Link className="dash-brand" href="/" aria-label="Kembali ke Gerabah Darno"><Image className="dash-brand-logo" src="/logo-putih.png" alt="" aria-hidden="true" width={42} height={42} /><span className="wordmark-name">DARNO<span>GERABAH KASONGAN</span></span></Link>
       <nav className="dash-nav" aria-label="Menu dashboard">{navItems.map((item) => { const Icon = item.icon; return <button aria-current={section === item.id ? "page" : undefined} className={section === item.id ? "active" : ""} key={item.id} onClick={() => navigateToSection(item.id)} type="button"><Icon size={15} strokeWidth={1.8} /><span>{item.label}</span></button>; })}</nav>
       <div className="dash-sidebar-illustration" aria-hidden="true" />
-      <div className="dash-sidebar-bottom"><div className="dash-operator"><span className="operator-avatar">PD</span><span><strong>Pak Darno</strong><small>Pemilik bengkel</small></span></div></div>
+      <div className="dash-sidebar-bottom">
+        <div className="profile-menu-wrapper" ref={profileMenuRef}>
+          <button
+            aria-controls={profileMenuOpen ? "admin-profile-menu" : undefined}
+            aria-expanded={profileMenuOpen}
+            aria-haspopup="true"
+            aria-label="Profil Pak Darno"
+            className="dash-operator profile-trigger"
+            onClick={() => setProfileMenuOpen((open) => !open)}
+            type="button"
+          >
+            <span className="operator-avatar">PD</span>
+            <span><strong>Pak Darno</strong><small>Pemilik bengkel</small></span>
+            <ChevronDown className={profileMenuOpen ? "profile-chevron open" : "profile-chevron"} size={14} aria-hidden="true" />
+          </button>
+          {profileMenuOpen && (
+            <div className="profile-dropdown" id="admin-profile-menu">
+              <button type="button" onClick={() => { setProfileMenuOpen(false); void logout(); }}>
+                <LogOut size={14} aria-hidden="true" />
+                Keluar
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
     </aside>
     <section className="dash-main">
-      <header className="dash-topbar"><div className="dash-breadcrumb"><span>Ruang Admin</span><ArrowRight size={12} /><strong>{activeLabel}</strong></div><div className="dash-top-actions"><span className="status-pill"><i /> Bengkel buka</span><Link className="dash-back-link" href="/"><ArrowLeft size={13} /> Lihat landing page</Link><button className="logout-button" type="button" onClick={() => void logout()} aria-label="Keluar"><LogOut size={14} /></button></div></header>
+      <header className="dash-topbar"><div className="dash-breadcrumb"><span>Ruang Admin</span><ArrowRight size={12} /><strong>{activeLabel}</strong></div><div className="dash-top-actions"><span className="status-pill"><i /> Bengkel buka</span><Link className="dash-back-link" href="/"><ArrowLeft size={13} /> Lihat landing page</Link></div></header>
       {section === "overview" && <PageHeading section={section} onNewOrder={() => navigateToSection("orders")} />}
       <div className={`dash-content${section === "overview" ? " dash-content-overview" : ""}`}>{section !== "overview" && <PageHeading section={section} onNewOrder={() => navigateToSection("orders")} />}{error && <p className="login-error" role="alert">{error}</p>}{loading && <p className="dash-loading">Memuat data bengkel...</p>}{!loading && !error && section === "overview" && <Overview data={overview} onOpenOrders={() => navigateToSection("orders")} onSaveCapacity={saveCapacity} />}{!loading && !error && section === "studio" && <><Studio products={products} onReload={reloadCurrentSection} /><ProductManager products={products} onReload={reloadCurrentSection} /></>}{!loading && !error && section === "gallery" && <Gallery designs={designs} />}{!loading && !error && section === "orders" && <Orders orders={orders} products={products} onReload={reloadCurrentSection} />}{!loading && !error && section === "settings" && <Settings settings={settings} onSave={saveSettings} />}<div className="dashboard-footnote"><span>GERABAH DARNO · KASONGAN</span><span>Ruang kerja <ArrowDownRight size={11} /></span></div></div>
     </section>

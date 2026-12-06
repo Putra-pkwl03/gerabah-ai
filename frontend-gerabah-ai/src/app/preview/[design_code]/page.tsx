@@ -15,7 +15,7 @@ type Design = {
   prompt_text: string;
   ai_provider?: string | null;
   ai_model?: string | null;
-  params_json: { shape_type?: string; height_cm?: number; diameter_cm?: number; color_hex?: string; estimated_price_idr?: number; estimated_minutes_per_unit?: number; craft_notes?: string; finish?: string; motif?: string; surface_texture?: string; rim_style?: string; foot_style?: string; handle_count?: number; handle_protrusion_ratio?: number; handle_thickness_ratio?: number; has_lid?: boolean; lid_style?: string; detail_level?: number; profile_points?: { height_ratio: number; radius_ratio: number }[]; [key: string]: unknown };
+  params_json: { shape_type?: string; height_cm?: number; diameter_cm?: number; color_hex?: string; estimated_price_idr?: number; estimated_minutes_per_unit?: number; craft_notes?: string; finish?: string; motif?: string; motif_density?: number; motif_placement?: "full" | "upper"; surface_texture?: string; rim_style?: string; foot_style?: string; handle_count?: number; handle_protrusion_ratio?: number; handle_thickness_ratio?: number; has_lid?: boolean; lid_style?: string; detail_level?: number; profile_points?: { height_ratio: number; radius_ratio: number }[]; [key: string]: unknown };
   estimated_price: number;
   est_minutes_per_unit: number;
 };
@@ -28,6 +28,11 @@ const LABELS: Record<string, Record<string, string>> = {
     horizontal_grooves: "Garis melingkar",
     spiral_groove: "Alur spiral",
     carved_waves: "Ukiran gelombang",
+    floral_carving: "Ukiran bunga",
+    leaf_carving: "Ukiran daun",
+    batik_kawung: "Batik kawung",
+    batik_parang: "Batik parang",
+    batik_megamendung: "Batik mega mendung",
   },
   surface_texture: { smooth: "Halus", ribbed: "Berusuk", hammered: "Tempaan", speckled: "Berbintik" },
   rim_style: { plain: "Bibir polos", flared: "Bibir melebar", rolled: "Bibir tebal melingkar", sharp: "Bibir tipis" },
@@ -103,7 +108,7 @@ function PreviewContent() {
           <div><dt><Clock3 size={15} aria-hidden="true" /> Estimasi waktu</dt><dd>{design.est_minutes_per_unit} menit</dd></div>
           <div><dt><Banknote size={15} aria-hidden="true" /> Estimasi harga</dt><dd>Rp {Number(design.estimated_price).toLocaleString("id-ID")}</dd></div>
         </dl>
-        <div className="preview-parameter-list">{[["Motif", label("motif", params.motif)], ["Finishing", label("finish", params.finish)], ["Tekstur", label("surface_texture", params.surface_texture)], ["Bibir", label("rim_style", params.rim_style)], ["Kaki", label("foot_style", params.foot_style)], ["Tutup", params.has_lid ? label("lid_style", params.lid_style) ?? "Dengan tutup" : null], ["Detail", params.detail_level ? `${params.detail_level}/5` : null], ["Pegangan", params.handle_count ? `${params.handle_count} buah · ukuran ${Math.round((params.handle_protrusion_ratio ?? 0.18) * 100)}%` : "Tanpa pegangan"], ["Profil", params.profile_points?.length ? `${params.profile_points.length} titik geometri` : null]].filter((entry) => entry[1]).map(([label, value]) => <span className="parameter-chip" key={String(label)}><small>{label}</small>{value}</span>)}</div>
+        <div className="preview-parameter-list">{[["Motif", label("motif", params.motif)], ["Kerapatan motif", params.motif_density ? `${params.motif_density}/5` : null], ["Sebaran motif", params.motif ? params.motif_placement === "upper" ? "Bagian atas saja" : "Seluruh badan" : null], ["Finishing", label("finish", params.finish)], ["Tekstur", label("surface_texture", params.surface_texture)], ["Bibir", label("rim_style", params.rim_style)], ["Kaki", label("foot_style", params.foot_style)], ["Tutup", params.has_lid ? label("lid_style", params.lid_style) ?? "Dengan tutup" : null], ["Detail", params.detail_level ? `${params.detail_level}/5` : null], ["Pegangan", params.handle_count ? `${params.handle_count} buah · ukuran ${Math.round((params.handle_protrusion_ratio ?? 0.18) * 100)}%` : "Tanpa pegangan"], ["Profil", params.profile_points?.length ? `${params.profile_points.length} titik geometri` : null]].filter((entry) => entry[1]).map(([label, value]) => <span className="parameter-chip" key={String(label)}><small>{label}</small>{value}</span>)}</div>
         <p className="preview-craft-note">{params.craft_notes}</p>
         <div className="preview-quantity">
           <span><Package size={15} aria-hidden="true" /> Jumlah unit</span>

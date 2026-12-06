@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
 import StorefrontHeader from "@/components/storefront-header";
 import StorefrontFooter from "@/components/storefront-footer";
@@ -47,9 +48,18 @@ export default function StoryPage() {
       </section>
 
       <section className="story-origin" id="story-origin">
-        <div className="story-origin-label">
-          <p className="eyebrow">Bengkel Pak Darno</p>
-          <span>Kasongan<br />Bantul · Yogyakarta</span>
+        <div className="story-origin-visual">
+          <Image
+            className="story-origin-photo"
+            src="/hero/bengkel-display.jpg"
+            alt="Pak Darno sedang membentuk gerabah di bengkel Kasongan"
+            fill
+            sizes="(max-width: 760px) calc(100vw - 72px), 28vw"
+          />
+          <div className="story-origin-label">
+            <p className="eyebrow"><span className="eyebrow-dot" /> Bengkel Pak Darno</p>
+            <span>Kasongan<br />Bantul · Yogyakarta</span>
+          </div>
         </div>
         <div className="story-origin-copy">
           <h2>Berangkat dari tanah,<br /><em>menjadi bagian dari rumah.</em></h2>
