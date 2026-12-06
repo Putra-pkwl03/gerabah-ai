@@ -60,7 +60,8 @@ class DesignRevisionTest extends TestCase
 
             return str_contains($text, '"shape_type":"vas"')
                 && str_contains($text, 'Ubah vas ini menjadi mangkuk biru')
-                && str_contains($text, 'preserve every existing detail');
+                && str_contains($text, 'preserve every existing detail')
+                && str_contains($text, 'if no motif is requested for a new design, set motif to none');
         });
     }
 
@@ -106,6 +107,44 @@ class DesignRevisionTest extends TestCase
             ->assertJsonPath('data.params_json.handle_bottom_ratio', 0.78);
     }
 
+    public function test_customer_can_select_and_persist_a_decorative_motif_and_density(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-key',
+            'services.gemini.model' => 'test-model',
+        ]);
+
+        $parameters = $this->designParameters();
+        $parameters['motif'] = 'floral_carving';
+        $parameters['motif_density'] = 2;
+        $parameters['motif_placement'] = 'full';
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode($parameters)]]],
+                ]],
+            ]),
+        ]);
+
+        $this->postJson('/api/public/designs/generate', [
+            'prompt_text' => 'Buat vas dengan motif batik parang rapat',
+            'motif' => 'batik_parang',
+            'motif_density' => 5,
+            'motif_placement' => 'upper',
+        ])->assertCreated()
+            ->assertJsonPath('data.params_json.motif', 'batik_parang')
+            ->assertJsonPath('data.params_json.motif_density', 5)
+            ->assertJsonPath('data.params_json.motif_placement', 'upper');
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $text = data_get($request->data(), 'contents.0.parts.0.text', '');
+
+            return str_contains($text, '"motif":"batik_parang"')
+                && str_contains($text, '"motif_density":5')
+                && str_contains($text, '"motif_placement":"upper"');
+        });
+    }
+
     public function test_customer_reference_image_is_sent_to_gemini_for_visual_analysis(): void
     {
         config([
@@ -114,6 +153,13 @@ class DesignRevisionTest extends TestCase
         ]);
 
         $parameters = $this->designParameters();
+        $parameters['decoration_bands'] = [[
+            'height_ratio' => 0.72,
+            'width_ratio' => 0.08,
+            'pattern' => 'diamonds',
+            'color_hex' => '#174e63',
+            'accent_color_hex' => '#d43a32',
+        ]];
         Http::fake([
             'https://generativelanguage.googleapis.com/*' => Http::response([
                 'candidates' => [[
@@ -125,13 +171,16 @@ class DesignRevisionTest extends TestCase
         $this->post('/api/public/designs/generate', [
             'prompt_text' => 'Buat vas mengikuti bentuk gambar ini',
             'reference_image' => UploadedFile::fake()->image('vas.png'),
-        ], ['Accept' => 'application/json'])->assertCreated();
+        ], ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonPath('data.params_json.decoration_bands.0.pattern', 'diamonds')
+            ->assertJsonPath('data.params_json.decoration_bands.0.color_hex', '#174e63');
 
         Http::assertSent(function (ClientRequest $request): bool {
             $parts = data_get($request->data(), 'contents.0.parts', []);
             $image = data_get($parts, '1.inline_data');
 
-            return str_contains(data_get($parts, '0.text', ''), 'Analyze the attached reference image')
+            return str_contains(data_get($parts, '0.text', ''), 'Analyze the attached reference systematically')
+                && str_contains(data_get($parts, '0.text', ''), 'Encode the bands separately in decoration_bands')
                 && data_get($image, 'mime_type') === 'image/png'
                 && is_string(data_get($image, 'data'))
                 && base64_decode($image['data'], true) !== false;
@@ -278,6 +327,9 @@ class DesignRevisionTest extends TestCase
             'color_hex' => '#ad563f',
             'finish' => 'satin',
             'motif' => 'none',
+            'motif_density' => 3,
+            'motif_placement' => 'full',
+            'decoration_bands' => [],
             'surface_texture' => 'smooth',
             'rim_style' => 'plain',
             'foot_style' => 'flat',

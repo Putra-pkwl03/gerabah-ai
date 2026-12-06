@@ -46,6 +46,9 @@ class DesignController extends Controller
             'height_cm' => ['nullable', 'numeric', 'min:5', 'max:200'],
             'diameter_cm' => ['nullable', 'numeric', 'min:4', 'max:150'],
             'color_hex' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'motif' => ['nullable', 'in:none,vertical_ribs,horizontal_grooves,spiral_groove,carved_waves,floral_carving,leaf_carving,batik_kawung,batik_parang,batik_megamendung'],
+            'motif_density' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'motif_placement' => ['nullable', 'in:full,upper'],
             'base_design_code' => ['sometimes', 'required', 'string', 'max:24'],
             'reference_image' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
@@ -60,13 +63,16 @@ class DesignController extends Controller
             'height_cm' => isset($input['height_cm']) ? (float) $input['height_cm'] : null,
             'diameter_cm' => isset($input['diameter_cm']) ? (float) $input['diameter_cm'] : null,
             'color_hex' => $input['color_hex'] ?? null,
+            'motif' => $input['motif'] ?? null,
+            'motif_density' => isset($input['motif_density']) ? (int) $input['motif_density'] : null,
+            'motif_placement' => $input['motif_placement'] ?? null,
         ], fn ($value) => $value !== null);
         $generationPrompt = $input['prompt_text'];
 
         if ($overrides !== []) {
             $generationPrompt .= "\n\nExplicit model constraints selected by the customer: "
                 .json_encode($overrides, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-                .". Apply these constraints and regenerate any dependent geometry so the 3D result matches.";
+                .'. Apply these constraints and regenerate any dependent geometry so the 3D result matches.';
         }
 
         $usedAutomaticFallback = false;

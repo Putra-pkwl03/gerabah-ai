@@ -228,6 +228,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .dash-sidebar-illustration { min-height: 180px; margin: 14px -16px 0; flex: 1 1 200px; background-color: #a84f29; background-image: url("/element/Ilustrasi-sidebar.png"); background-position: center 68%; background-repeat: no-repeat; background-size: 100% auto; pointer-events: none; }
 .dash-sidebar-bottom { margin-top: auto; padding: 16px 10px 0; border-top: 1px solid rgb(255 248 239 / 22%); }
 .dash-operator { display: flex; align-items: center; gap: 10px; }
+.profile-menu-wrapper { position: relative; }
+.profile-trigger { width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.profile-trigger:hover .operator-avatar { background: #fff0dc; }
+.profile-chevron { margin-left: auto; opacity: 0.75; transition: transform 160ms ease; }
+.profile-chevron.open { transform: rotate(180deg); }
+.profile-dropdown { position: absolute; right: 0; bottom: calc(100% + 9px); left: 0; z-index: 65; padding: 5px; border: 1px solid #efcfb3; border-radius: 11px; background: #fff8ef; box-shadow: 0 12px 30px rgb(59 33 23 / 18%); }
+.profile-dropdown button { width: 100%; min-height: 38px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; background: transparent; color: #70412c; cursor: pointer; font: inherit; font-size: 12px; text-align: left; }
+.profile-dropdown button:hover, .profile-dropdown button:focus-visible { background: #f6e3d1; color: #8b3a19; }
 .operator-avatar { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 12px; background: #ffe1bd; color: #8b3a19; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; }
 .dash-operator strong { display: block; font-size: 12.1px; }
 .dash-operator small { display: block; margin-top: 2px; color: rgb(255 248 239 / 72%); font-size: 9.9px; }
@@ -416,8 +424,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .payment-line.awaiting_verification { color: #85683a !important; }
 .payment-line.rejected { color: #93483a !important; }
   .table-save { min-height: 27px; white-space: nowrap; }
-  .logout-button { width: 33px; height: 33px; display: grid; place-items: center; border: 1px solid #e8d2bf; border-radius: 50%; background: #fffaf4; color: #795b47; cursor: pointer; }
-  .logout-button:hover { border-color: #c97b59; color: #a64b27; }
   .dash-loading { min-height: 160px; display: grid; place-items: center; color: #80634f; font-size: 12.1px; }
 
 @media (max-width: 1150px) {
@@ -493,7 +499,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .dash-brand-logo { width: 36px; height: 36px; }
   .dash-brand .wordmark-name { font-size: 12.1px; }
   .dash-brand .wordmark-name span { font-size: 6.6px; }
-  .dash-shop-label, .dash-sidebar-bottom, .dash-sidebar-illustration { display: none; }
+  .dash-shop-label, .dash-sidebar-illustration { display: none; }
+  .dash-sidebar-bottom { margin: 0; padding: 0; position: absolute; top: 10px; right: 12px; display: block; border: 0; }
+  .profile-trigger { width: auto; }
+  .profile-trigger > span:nth-child(2), .profile-chevron { display: none; }
+  .profile-dropdown { top: calc(100% + 8px); right: 0; bottom: auto; left: auto; width: 160px; }
   .dash-nav { width: 100%; max-width: 100%; min-width: 0; padding-bottom: 8px; display: flex; overflow-x: auto; gap: 5px; scrollbar-width: none; }
   .dash-nav::-webkit-scrollbar { display: none; }
   .dash-nav button { width: auto; min-width: max-content; min-height: 37px; padding: 0 10px; gap: 6px; border: 1px solid rgb(255 255 255 / 13%); border-radius: 10px; font-size: 9.9px; }
@@ -550,14 +560,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .admin-login-link { display: inline-flex; align-items: center; gap: 6px; color: #67766c; font-size: 11px; }
 .login-page { min-height: 100vh; min-height: 100svh; background: #f7f3ee; }
 .login-shell { width: 100%; min-height: 100vh; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(370px, 0.92fr); background: #f7f3ee; }
-.login-aside { min-height: 100vh; min-height: 100svh; padding: 48px clamp(36px, 6.2vw, 96px) 34px; position: relative; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; isolation: isolate; background: #244b43; color: #fafbf7; }
+.login-aside { min-height: 100vh; min-height: 100svh; padding: 48px clamp(36px, 6.2vw, 96px) 34px; position: relative; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; isolation: isolate; background: #5b2b18; color: #fafbf7; }
 .login-aside-photo { z-index: -2; object-fit: cover; object-position: center 54%; }
-.login-aside::before { position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(16 39 33 / 62%) 0%, rgb(16 39 33 / 32%) 39%, rgb(16 39 33 / 84%) 100%); content: ""; }
+.login-aside::before { position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(59 33 23 / 62%) 0%, rgb(59 33 23 / 32%) 39%, rgb(59 33 23 / 84%) 100%); content: ""; }
 .login-aside::after { width: min(48vw, 640px); aspect-ratio: 1; position: absolute; right: -34%; bottom: -40%; z-index: -1; border: 1px solid rgb(250 251 247 / 18%); border-radius: 50%; content: ""; box-shadow: 0 0 0 38px rgb(250 251 247 / 5%), 0 0 0 78px rgb(250 251 247 / 4%); pointer-events: none; }
 .login-back { position: absolute; top: 38px; right: clamp(32px, 6vw, 88px); z-index: 2; display: inline-flex; align-items: center; gap: 8px; color: #596a5e; font-size: 12.1px; transition: color 160ms ease; }
 .login-back:hover { color: var(--clay); }
 .login-brand { width: fit-content; display: inline-flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
-.login-brand-logo { width: 52px; height: 52px; padding: 7px; border-radius: 15px; background: #f7f3ee; object-fit: contain; }
+.login-brand-logo { width: 52px; height: 52px; padding: 0; border-radius: 0; background: transparent; object-fit: contain; filter: drop-shadow(0 2px 6px rgb(59 33 23 / 28%)); }
 .login-brand-name { display: flex; flex-direction: column; gap: 4px; font-size: 12.1px; font-weight: 700; letter-spacing: 0.14em; }
 .login-brand-name small { color: rgb(250 251 247 / 62%); font-size: 8.8px; font-weight: 500; letter-spacing: 0.18em; }
 .login-aside-copy { max-width: 510px; margin: auto 0; padding: 50px 0; position: relative; z-index: 1; text-shadow: 0 2px 8px rgb(0 0 0 / 28%); }
@@ -869,17 +879,25 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .mobile-nav-toggle, .mobile-nav-panel { display: none; }
   .storefront .mobile-nav-toggle { display: none; }
   .storefront .hero-band {
+    --ink: #3b2117;
+    --muted: #735744;
+    --forest: #5f3927;
+    --clay: #ad563f;
+    --gold: #bd8850;
+    --white: #fff8ef;
     min-height: 600px;
     padding: 52px 7.8% 48px;
     background:
-      radial-gradient(ellipse at 88% 8%, rgb(211 170 94 / 10%), transparent 24%),
-      radial-gradient(ellipse at 8% 92%, rgb(36 75 67 / 6%), transparent 30%),
-      linear-gradient(120deg, #e7ece3, #dce7dc);
+      radial-gradient(ellipse at 88% 8%, rgb(173 86 63 / 15%), transparent 26%),
+      radial-gradient(ellipse at 8% 92%, rgb(127 76 43 / 10%), transparent 32%),
+      linear-gradient(120deg, #f3e7d8, #e8d0b8);
   }
   .storefront .hero-copy,
   .storefront .hero-art { position: relative; z-index: 1; }
-  .storefront .hero-copy h1 { font-size: clamp(52.8px, 5.5vw, 74.8px); }
-  .storefront .hero-description { color: #53665b; }
+  .storefront .hero-copy h1 { color: var(--ink); font-size: clamp(52.8px, 5.5vw, 74.8px); }
+  .storefront .hero-description { color: #6e5746; }
+  .storefront .hero-note { border-color: rgb(91 58 38 / 20%); color: #896d57; }
+  .storefront .hero-actions .text-link { color: #5f3927; }
   .storefront .button { border-radius: 999px; }
   .storefront .hero-art {
     min-height: 430px;
@@ -891,7 +909,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   }
   .storefront .hero-photo-frame {
     border-radius: 50% 50% 28px 28px / 20% 20% 28px 28px;
-    box-shadow: 0 20px 46px rgb(38 57 47 / 12%);
+    box-shadow: 0 20px 46px rgb(69 39 24 / 16%);
   }
   .storefront .intro-strip {
     min-height: 236px;
@@ -1197,7 +1215,26 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
         #f7f7f1;
       box-shadow: 0 12px 30px rgb(46 64 51 / 5%);
     }
-    .story-origin-label span { color: var(--muted); font-size: 12.1px; line-height: 1.8; }
+    .story-origin-visual {
+      min-height: 360px;
+      position: relative;
+      overflow: hidden;
+      border-radius: 22px 58px 22px 22px;
+      background: #8b4b2d;
+      box-shadow: 0 16px 34px rgb(59 33 23 / 14%);
+    }
+    .story-origin-visual::after {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgb(59 33 23 / 3%) 24%, rgb(59 33 23 / 76%) 100%);
+      content: "";
+      pointer-events: none;
+    }
+    .story-origin-photo { object-fit: cover; object-position: center 44%; }
+    .story-origin-label { position: absolute; right: 20px; bottom: 22px; left: 22px; z-index: 1; }
+    .story-origin-label .eyebrow { margin-bottom: 8px; color: #fff8ef; font-size: 9.9px; }
+    .story-origin-label .eyebrow-dot { background: #e2bd73; }
+    .story-origin-label > span { color: rgb(255 248 239 / 82%); font-size: 12.1px; line-height: 1.8; }
     .story-origin-copy h2 { font-size: clamp(38.5px, 4.4vw, 53.9px); }
     .story-origin-copy h2 em { color: var(--clay); }
     .story-origin-copy > p {
@@ -1291,6 +1328,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     .story-hero-years strong { font-size: 123.2px; }
     .story-year-note { margin-top: 22px; }
     .story-origin { margin: 0 14px 14px; padding: 46px 22px; grid-template-columns: 1fr; gap: 18px; border-radius: 26px 58px 26px 26px; }
+    .story-origin-visual { min-height: 310px; }
     .story-process { margin: 0 14px 14px; padding: 48px 18px; border-radius: 58px 26px 26px 26px; }
     .story-process-grid { grid-template-columns: 1fr; gap: 10px; }
     .story-process-card,
